@@ -1,0 +1,36 @@
+//! Pure-Lin `std.gen` source generator for strongly typed CLI parsing, `--help` formatting, and subcommand dispatch.
+
+/// Marks a struct as a CLI command or root application for `cli-gen`.
+@Attribute(targets: [.Struct])
+pub struct Cli {
+	pub name: String = ""
+	pub about: String = ""
+	pub version: String = ""
+}
+
+/// Marks a struct field as a CLI flag/option (e.g. `--verbose`, `-v`, `--port 8080`).
+@Attribute(targets: [.Field])
+pub struct Flag {
+	pub long: String = ""
+	pub short: String = ""
+	pub defaultVal: String = ""
+	pub help: String = ""
+	pub required: Bool = false
+	pub valueName: String = ""
+}
+
+/// Marks a struct field as a positional CLI argument.
+@Attribute(targets: [.Field])
+pub struct Arg {
+	pub name: String = ""
+	pub help: String = ""
+	pub required: Bool = true
+	pub defaultVal: String = ""
+}
+
+/// Marks a struct field (`?SubCmdStruct`) as a nested CLI subcommand.
+@Attribute(targets: [.Field])
+pub struct Subcommand {
+	pub name: String = ""
+	pub about: String = ""
+}

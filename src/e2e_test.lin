@@ -1,0 +1,396 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_FS)
+
+import std.testing
+import std.fs
+import std.os
+import std.strings
+
+fun FindLinBinary() -> String {
+	let home = os.Env("LIN_HOME")
+	if home != "" {
+		let cand = if os.HostOS() == "windows" { home + "\\bin\\lin.exe" } else { home + "/bin/lin" }
+		if fs.Exists(cand) { return cand }
+	}
+	"lin"
+}
+
+fun QuoteShellArg(s: String) -> String {
+	if os.HostOS() == "windows" {
+		let norm = s.Replace("/", "\\")
+		if norm.Contains(" ") { return "\"" + norm + "\"" }
+		return norm
+	}
+	"'" + s.Replace("'", "'\\''") + "'"
+}
+
+fun FindCliGenPkgDir() -> String {
+	let cwd = (os.Cwd().Ok() ?? ".").Replace("\\", "/")
+	let toml = fs.ReadText(cwd + "/lin.toml").Ok() ?? ""
+	if toml.Contains("name = \"cli-gen\"") { return cwd }
+	if fs.Exists("D:/Lin/projects/cli-gen/lin.toml") {
+		return "D:/Lin/projects/cli-gen"
+	}
+	cwd
+}
+
+@Test
+fun TestEndToEndSemGeneratorCompileAndRun(t: ^testing.Test) {
+	let linBin = FindLinBinary()
+	let verCheck = if os.HostOS() == "windows" { os.RunCmd(QuoteShellArg(linBin) + " version >nul 2>&1") } else { os.RunCmd(QuoteShellArg(linBin) + " version >/dev/null 2>&1") }
+	if verCheck != 0 {
+		// Skip subprocess compiler invocation only if `lin` is not on PATH / LIN_HOME.
+		return
+	}
+
+	let projDir = ".lin/tmp/cli_gen_e2e_proj"
+	let genDir = projDir + "/tools/cligen"
+	let srcDir = projDir + "/src"
+	let depSrcDir = projDir + "/deps/cli_gen/src"
+	_ = fs.EnsureDir(genDir)
+	_ = fs.EnsureDir(srcDir)
+	_ = fs.EnsureDir(depSrcDir)
+
+	let pkgAbs = FindCliGenPkgDir()
+	let depToml = "[package]\nname = \"cli_gen\"\nversion = \"0.1.0\"\nentry = \"src\"\n"
+	t.Assert(match fs.WriteText(projDir + "/deps/cli_gen/lin.toml", depToml) {
+		.Ok(_) => true
+		.Err(_) => false
+	})
+	for f in ["attrs.lin", "model.lin", "codegen.lin"] {
+		let content = fs.ReadText(pkgAbs + "/src/" + f).Ok() ?? ""
+		t.Assert(content.Len() > 0, "must read cli-gen source file: " + f)
+		t.Assert(match fs.WriteText(depSrcDir + "/" + f, content) {
+			.Ok(_) => true
+			.Err(_) => false
+		})
+	}
+
+	let rootToml = "[package]\nname = \"e2e_demo\"\nversion = \"0.1.0\"\nentry = \"src\"\n\n[dependencies]\ncli_gen = { path = \"deps/cli_gen\" }\n\n[[generators]]\nname = \"cli-gen\"\nphase = \"sem\"\nentry = \"tools/cligen\"\n"
+	t.Assert(match fs.WriteText(projDir + "/lin.toml", rootToml) {
+		.Ok(_) => true
+		.Err(_) => false
+	})
+
+	let genToml = "[package]\nname = \"cligen_runner\"\nversion = \"0.1.0\"\nentry = \"main.lin\"\n\n[dependencies]\ncli_gen = { path = \"../../deps/cli_gen\" }\n"
+	t.Assert(match fs.WriteText(genDir + "/lin.toml", genToml) {
+		.Ok(_) => true
+		.Err(_) => false
+	})
+
+	let genMain = """
+		import cli_gen
+
+		pub fun Main() -> I64 {
+			cli_gen.RunGenerator()
+		}
+		"""
+	t.Assert(match fs.WriteText(genDir + "/main.lin", genMain) {
+		.Ok(_) => true
+		.Err(_) => false
+	})
+
+	let appMain = """
+		import cli_gen
+
+		@cli_gen.Cli(name: "demo", about: "Demo developer CLI", version: "1.2.3")
+		pub struct DemoCli {
+			@cli_gen.Flag(short: "v", help: "Enable verbose logging")
+			pub verbose: Bool
+
+			@cli_gen.Flag(short: "q", help: "Silence output")
+			pub quiet: Bool
+
+			@cli_gen.Flag(short: "c", defaultVal: "demo.toml", help: "Config file", valueName: "FILE")
+			pub config: String
+
+			@cli_gen.Subcommand(name: "build", about: "Compile the workspace")
+			pub build: ?BuildCmd
+
+			@cli_gen.Subcommand(name: "serve")
+			pub serve: ?ServeCmd
+		}
+
+		@cli_gen.Cli(name: "build", about: "Compile the workspace")
+		pub struct BuildCmd {
+			@cli_gen.Flag(short: "r", help: "Enable optimizations")
+			pub release: Bool
+
+			@cli_gen.Flag(short: "j", defaultVal: "4", help: "Worker threads")
+			pub jobs: I64
+
+			@cli_gen.Flag(short: "F", long: "feature", help: "Enable feature flag")
+			pub features: List[String]
+
+			@cli_gen.Arg(name: "TARGET", help: "Entry package", required: false, defaultVal: ".")
+			pub target: String
+
+			@cli_gen.Arg(name: "FILES", help: "Extra input files", required: false)
+			pub extra: List[String]
+		}
+
+		@cli_gen.Cli(name: "serve", about: "Run local HTTP server")
+		pub struct ServeCmd {
+			@cli_gen.Flag(short: "H", defaultVal: "127.0.0.1", help: "Bind address")
+			pub host: String
+
+			@cli_gen.Flag(short: "p", required: true, help: "Listen port")
+			pub port: I32
+
+			@cli_gen.Flag(help: "Request timeout seconds")
+			pub timeout: ?F64
+
+			@cli_gen.Flag(defaultVal: "1024", help: "Maximum connections")
+			pub maxConns: U64
+		}
+
+		pub fun Main() -> I64 {
+			// 1. Combined short flags + global string flag + build subcommand + repeatable flags + positionals + --
+			let r1 = DemoCli.TryParse(["-vq", "-c", "prod.toml", "build", "-r", "--jobs=8", "-F", "simd", "--feature=tls", "app", "--", "--literal-file"])
+			match r1 {
+				.Parsed(cli) => {
+					if !cli.verbose || !cli.quiet { return 1 }
+					if cli.config != "prod.toml" { return 2 }
+					if cli.ActiveSubcommand() != "build" { return 3 }
+					match cli.build {
+						.Some(b) => {
+							if !b.release || b.jobs != 8 { return 4 }
+							if b.features.Len() != 2 || b.features[0] != "simd" || b.features[1] != "tls" { return 5 }
+							if b.target != "app" { return 6 }
+							if b.extra.Len() != 1 || b.extra[0] != "--literal-file" { return 7 }
+						}
+						.None => return 8
+					}
+				}
+				_ => return 9
+			}
+
+			// 2. Serve subcommand with required I32, optional F64, default U64 & String
+			let r2 = DemoCli.TryParse(["serve", "-p", "8080", "--timeout=2.5"])
+			match r2 {
+				.Parsed(cli) => {
+					if cli.verbose || cli.config != "demo.toml" { return 10 }
+					if cli.ActiveSubcommand() != "serve" { return 11 }
+					match cli.serve {
+						.Some(s) => {
+							if s.host != "127.0.0.1" || s.port != 8080 || s.maxConns != 1024 { return 12 }
+							match s.timeout {
+								.Some(tv) => {
+									if tv < 2.49 || tv > 2.51 { return 13 }
+								}
+								.None => return 14
+							}
+						}
+						.None => return 15
+					}
+				}
+				_ => return 16
+			}
+
+			// 3. Missing required flag on subcommand -> Error
+			match DemoCli.TryParse(["serve"]) {
+				.Error(e) => {
+					if !e.Contains("missing required flag: --port") { return 17 }
+				}
+				_ => return 18
+			}
+
+			// 4. Root --help, subcommand --help, and `help serve`
+			match DemoCli.TryParse(["--help"]) {
+				.Help(h) => {
+					if !h.Contains("Usage: demo [OPTIONS] <COMMAND>") || !h.Contains("Commands:") { return 19 }
+				}
+				_ => return 20
+			}
+			match DemoCli.TryParse(["serve", "-h"]) {
+				.Help(h) => {
+					if !h.Contains("Usage: serve [OPTIONS]") || !h.Contains("--port") { return 21 }
+				}
+				_ => return 22
+			}
+			match DemoCli.TryParse(["help", "build"]) {
+				.Help(h) => {
+					if !h.Contains("Usage: build [OPTIONS]") || !h.Contains("TARGET") { return 23 }
+				}
+				_ => return 24
+			}
+
+			// 5. Version flag
+			match DemoCli.TryParse(["-V"]) {
+				.Version(v) => {
+					if v != "demo 1.2.3" { return 25 }
+				}
+				_ => return 26
+			}
+
+			// 6. Unknown subcommand & invalid int error
+			match DemoCli.TryParse(["nope"]) {
+				.Error(e) => {
+					if !e.Contains("unknown subcommand: nope") { return 27 }
+				}
+				_ => return 28
+			}
+			match DemoCli.TryParse(["build", "-j", "abc"]) {
+				.Error(e) => {
+					if !e.Contains("invalid integer") { return 29 }
+				}
+				_ => return 30
+			}
+
+			// 7. Parse() convenience wrapper
+			match BuildCmd.Parse(["-r", "pkg"]) {
+				.Ok(b) => {
+					if !b.release || b.jobs != 4 || b.target != "pkg" { return 31 }
+				}
+				.Err(_) => return 32
+			}
+
+			0
+		}
+		"""
+	t.Assert(match fs.WriteText(srcDir + "/main.lin", appMain) {
+		.Ok(_) => true
+		.Err(_) => false
+	})
+
+	// Remove stale stamp to force fresh generation
+	_ = fs.Remove(projDir + "/.lin/gen/cli-gen/.lin_gen_stamp")
+
+	let outExe = projDir + "/e2e_demo_bin" + if os.HostOS() == "windows" { ".exe" } else { "" }
+	let checkCmd = QuoteShellArg(linBin) + " check --deny-warnings " + QuoteShellArg(projDir)
+	t.Equal(os.RunCmd(checkCmd), 0, "lin check --deny-warnings on generated CLI project must pass with zero warnings")
+
+	let buildCmd = QuoteShellArg(linBin) + " build " + QuoteShellArg(projDir) + " -o " + QuoteShellArg(outExe)
+	let buildRc = os.RunCmd(buildCmd)
+	t.Equal(buildRc, 0, "lin build with cli-gen sem generator must succeed")
+
+	let runRc = os.RunCmd(QuoteShellArg(outExe))
+	t.Equal(runRc, 0, "compiled e2e CLI binary must pass all runtime assertions")
+}
+
+@Test
+fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
+	let linBin = FindLinBinary()
+	let verCheck = if os.HostOS() == "windows" { os.RunCmd(QuoteShellArg(linBin) + " version >nul 2>&1") } else { os.RunCmd(QuoteShellArg(linBin) + " version >/dev/null 2>&1") }
+	if verCheck != 0 { return }
+
+	let projDir = ".lin/tmp/cli_gen_e2e_pos"
+	let genDir = projDir + "/tools/cligen"
+	let srcDir = projDir + "/src"
+	let depSrcDir = projDir + "/deps/cli_gen/src"
+	_ = fs.EnsureDir(genDir)
+	_ = fs.EnsureDir(srcDir)
+	_ = fs.EnsureDir(depSrcDir)
+
+	let pkgAbs = FindCliGenPkgDir()
+	let depToml = "[package]\nname = \"cli_gen\"\nversion = \"0.1.0\"\nentry = \"src\"\n"
+	t.Assert(match fs.WriteText(projDir + "/deps/cli_gen/lin.toml", depToml) {
+		.Ok(_) => true
+		.Err(_) => false
+	})
+	for f in ["attrs.lin", "model.lin", "codegen.lin"] {
+		let content = fs.ReadText(pkgAbs + "/src/" + f).Ok() ?? ""
+		t.Assert(match fs.WriteText(depSrcDir + "/" + f, content) {
+			.Ok(_) => true
+			.Err(_) => false
+		})
+	}
+
+	let rootToml = "[package]\nname = \"e2e_pos\"\nversion = \"0.1.0\"\nentry = \"src\"\n\n[dependencies]\ncli_gen = { path = \"deps/cli_gen\" }\n\n[[generators]]\nname = \"cli-gen\"\nphase = \"sem\"\nentry = \"tools/cligen\"\n"
+	t.Assert(match fs.WriteText(projDir + "/lin.toml", rootToml) {
+		.Ok(_) => true
+		.Err(_) => false
+	})
+
+	let genToml = "[package]\nname = \"cligen_runner\"\nversion = \"0.1.0\"\nentry = \"main.lin\"\n\n[dependencies]\ncli_gen = { path = \"../../deps/cli_gen\" }\n"
+	t.Assert(match fs.WriteText(genDir + "/lin.toml", genToml) {
+		.Ok(_) => true
+		.Err(_) => false
+	})
+
+	let genMain = "import cli_gen\n\npub fun Main() -> I64 {\n\tcli_gen.RunGenerator()\n}\n"
+	t.Assert(match fs.WriteText(genDir + "/main.lin", genMain) {
+		.Ok(_) => true
+		.Err(_) => false
+	})
+
+	let appMain = """
+		import cli_gen
+
+		@cli_gen.Cli(name: "calc", about: "Numeric CLI tool")
+		pub struct CalcCli {
+			@cli_gen.Flag(short: "d", defaultVal: "true", help: "Enable debug")
+			pub debug: Bool
+
+			@cli_gen.Flag(short: "s", defaultVal: "1.5", help: "Scale factor")
+			pub scale: F64
+
+			@cli_gen.Arg(name: "OP", help: "Operation name")
+			pub op: String
+
+			@cli_gen.Arg(name: "BASE", help: "Base integer")
+			pub base: I64
+
+			@cli_gen.Arg(name: "NUMS", help: "Additional numbers", required: false)
+			pub nums: List[I64]
+
+			pub extraZero: I64
+		}
+
+		pub fun Main() -> I64 {
+			// 1. Negative positional numbers + --debug=false + -s=-2.25
+			match CalcCli.TryParse(["--debug=false", "-s=-2.25", "sum", "-10", "-5", "20"]) {
+				.Parsed(c) => {
+					if c.debug { return 1 }
+					if c.scale > -2.24 || c.scale < -2.26 { return 2 }
+					if c.op != "sum" || c.base != -10 { return 3 }
+					if c.nums.Len() != 2 || c.nums[0] != -5 || c.nums[1] != 20 { return 4 }
+					if c.extraZero != 0 { return 5 }
+				}
+				_ => return 6
+			}
+
+			// 2. Missing required positional argument
+			match CalcCli.TryParse(["sum"]) {
+				.Error(e) => {
+					if !e.Contains("missing required argument: <BASE>") { return 7 }
+				}
+				_ => return 8
+			}
+
+			// 3. Invalid boolean and invalid float values
+			match CalcCli.TryParse(["--debug=maybe", "sum", "1"]) {
+				.Error(e) => {
+					if !e.Contains("invalid boolean") { return 9 }
+				}
+				_ => return 10
+			}
+			match CalcCli.TryParse(["-s", "notfloat", "sum", "1"]) {
+				.Error(e) => {
+					if !e.Contains("invalid float") { return 11 }
+				}
+				_ => return 12
+			}
+
+			// 4. Help text contains Arguments section
+			let h = CalcCli.Help()
+			if !h.Contains("Usage: calc [OPTIONS] <OP> <BASE> [NUMS]...") { return 13 }
+			if !h.Contains("Arguments:") || !h.Contains("<OP>") || !h.Contains("[NUMS]...") { return 14 }
+
+			0
+		}
+		"""
+	t.Assert(match fs.WriteText(srcDir + "/main.lin", appMain) {
+		.Ok(_) => true
+		.Err(_) => false
+	})
+	_ = fs.Remove(projDir + "/.lin/gen/cli-gen/.lin_gen_stamp")
+
+	let outExe = projDir + "/e2e_pos_bin" + if os.HostOS() == "windows" { ".exe" } else { "" }
+	let checkCmd = QuoteShellArg(linBin) + " check --deny-warnings " + QuoteShellArg(projDir)
+	t.Equal(os.RunCmd(checkCmd), 0, "lin check --deny-warnings on positional CLI project must pass")
+
+	let buildCmd = QuoteShellArg(linBin) + " build " + QuoteShellArg(projDir) + " -o " + QuoteShellArg(outExe)
+	t.Equal(os.RunCmd(buildCmd), 0, "lin build on positional CLI project must succeed")
+
+	t.Equal(os.RunCmd(QuoteShellArg(outExe)), 0, "compiled positional CLI binary must pass all assertions")
+}

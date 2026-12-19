@@ -1,0 +1,162 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+import std.gen
+import std.fs
+
+fun MakeDemoSnapshotJson() -> String {
+	"{\"schemaVersion\":1,\"experimental\":true,\"projectDir\":\"demo\",\"modules\":[{\"file\":\"src/main.lin\",\"modAlias\":\"\",\"pkgName\":\"demo\",\"imports\":[]}],\"structs\":[{\"name\":\"DemoCli\",\"modAlias\":\"\",\"file\":\"src/main.lin\",\"line\":10,\"vis\":\"pub\",\"attrs\":[{\"name\":\"Cli\",\"modAlias\":\"cli_gen\",\"line\":10,\"args\":[{\"name\":\"name\",\"value\":\"demo\"},{\"name\":\"about\",\"value\":\"Demo developer CLI\"},{\"name\":\"version\",\"value\":\"1.2.3\"}]}],\"typeParams\":[],\"fields\":[{\"name\":\"verbose\",\"line\":12,\"type\":\"Bool\",\"resolvedType\":\"Bool\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":12,\"args\":[{\"name\":\"short\",\"value\":\"v\"},{\"name\":\"help\",\"value\":\"Enable verbose logging\"}]}]},{\"name\":\"quiet\",\"line\":14,\"type\":\"Bool\",\"resolvedType\":\"Bool\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":14,\"args\":[{\"name\":\"short\",\"value\":\"q\"},{\"name\":\"help\",\"value\":\"Silence output\"}]}]},{\"name\":\"config\",\"line\":16,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":16,\"args\":[{\"name\":\"short\",\"value\":\"c\"},{\"name\":\"defaultVal\",\"value\":\"demo.toml\"},{\"name\":\"help\",\"value\":\"Config file\"},{\"name\":\"valueName\",\"value\":\"FILE\"}]}]},{\"name\":\"build\",\"line\":18,\"type\":\"?BuildCmd\",\"resolvedType\":\"?BuildCmd\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Subcommand\",\"modAlias\":\"cli_gen\",\"line\":18,\"args\":[{\"name\":\"name\",\"value\":\"build\"},{\"name\":\"about\",\"value\":\"Compile the workspace\"}]}]},{\"name\":\"serve\",\"line\":20,\"type\":\"?ServeCmd\",\"resolvedType\":\"?ServeCmd\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Subcommand\",\"modAlias\":\"cli_gen\",\"line\":20,\"args\":[{\"name\":\"name\",\"value\":\"serve\"}]}]}]},{\"name\":\"BuildCmd\",\"modAlias\":\"\",\"file\":\"src/main.lin\",\"line\":25,\"vis\":\"pub\",\"attrs\":[{\"name\":\"Cli\",\"modAlias\":\"cli_gen\",\"line\":25,\"args\":[{\"name\":\"name\",\"value\":\"build\"},{\"name\":\"about\",\"value\":\"Compile the workspace\"}]}],\"typeParams\":[],\"fields\":[{\"name\":\"release\",\"line\":27,\"type\":\"Bool\",\"resolvedType\":\"Bool\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":27,\"args\":[{\"name\":\"short\",\"value\":\"r\"},{\"name\":\"help\",\"value\":\"Enable optimizations\"}]}]},{\"name\":\"jobs\",\"line\":29,\"type\":\"I64\",\"resolvedType\":\"I64\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":29,\"args\":[{\"name\":\"short\",\"value\":\"j\"},{\"name\":\"defaultVal\",\"value\":\"4\"},{\"name\":\"help\",\"value\":\"Worker threads\"}]}]},{\"name\":\"features\",\"line\":31,\"type\":\"List[String]\",\"resolvedType\":\"List[String]\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":31,\"args\":[{\"name\":\"short\",\"value\":\"F\"},{\"name\":\"long\",\"value\":\"feature\"},{\"name\":\"help\",\"value\":\"Enable feature flag\"}]}]},{\"name\":\"target\",\"line\":33,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Arg\",\"modAlias\":\"cli_gen\",\"line\":33,\"args\":[{\"name\":\"name\",\"value\":\"TARGET\"},{\"name\":\"help\",\"value\":\"Entry package\"},{\"name\":\"required\",\"value\":\"false\"},{\"name\":\"defaultVal\",\"value\":\".\"}]}]},{\"name\":\"extra\",\"line\":35,\"type\":\"List[String]\",\"resolvedType\":\"List[String]\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Arg\",\"modAlias\":\"cli_gen\",\"line\":35,\"args\":[{\"name\":\"name\",\"value\":\"FILES\"},{\"name\":\"help\",\"value\":\"Extra input files\"},{\"name\":\"required\",\"value\":\"false\"}]}]}]},{\"name\":\"ServeCmd\",\"modAlias\":\"\",\"file\":\"src/main.lin\",\"line\":40,\"vis\":\"pub\",\"attrs\":[{\"name\":\"Cli\",\"modAlias\":\"cli_gen\",\"line\":40,\"args\":[{\"name\":\"name\",\"value\":\"serve\"},{\"name\":\"about\",\"value\":\"Run local HTTP server\"}]}],\"typeParams\":[],\"fields\":[{\"name\":\"host\",\"line\":42,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":42,\"args\":[{\"name\":\"short\",\"value\":\"H\"},{\"name\":\"defaultVal\",\"value\":\"127.0.0.1\"},{\"name\":\"help\",\"value\":\"Bind address\"}]}]},{\"name\":\"port\",\"line\":44,\"type\":\"I32\",\"resolvedType\":\"I32\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":44,\"args\":[{\"name\":\"short\",\"value\":\"p\"},{\"name\":\"required\",\"value\":\"true\"},{\"name\":\"help\",\"value\":\"Listen port\"}]}]},{\"name\":\"timeout\",\"line\":46,\"type\":\"?F64\",\"resolvedType\":\"?F64\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":46,\"args\":[{\"name\":\"help\",\"value\":\"Request timeout seconds\"}]}]},{\"name\":\"maxConns\",\"line\":48,\"type\":\"U64\",\"resolvedType\":\"U64\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":48,\"args\":[{\"name\":\"defaultVal\",\"value\":\"1024\"},{\"name\":\"help\",\"value\":\"Maximum connections\"}]}]}]}],\"enums\":[],\"functions\":[]}"
+}
+
+fun ClassifyTag(raw: String) -> String {
+	match ClassifyValueType(raw, raw) {
+		.Some(.Bool) => "Bool"
+		.Some(.I64) => "I64"
+		.Some(.I32) => "I32"
+		.Some(.U64) => "U64"
+		.Some(.F64) => "F64"
+		.Some(.Str) => "Str"
+		.Some(.OptBool) => "OptBool"
+		.Some(.OptI64) => "OptI64"
+		.Some(.OptI32) => "OptI32"
+		.Some(.OptU64) => "OptU64"
+		.Some(.OptF64) => "OptF64"
+		.Some(.OptStr) => "OptStr"
+		.Some(.ListStr) => "ListStr"
+		.Some(.ListI64) => "ListI64"
+		.None => "None"
+	}
+}
+
+@Test
+fun TestNameConversionsAndTypeClassification(t: ^testing.Test) {
+	t.Equal(ToKebabCase("AppCli"), "app-cli")
+	t.Equal(ToKebabCase("maxRetries"), "max-retries")
+	t.Equal(ToKebabCase("dry_run"), "dry-run")
+	t.Equal(ToKebabCase("port"), "port")
+
+	t.Equal(ToUpperSnake("targetFile"), "TARGET_FILE")
+	t.Equal(ToUpperSnake("output-dir"), "OUTPUT_DIR")
+
+	t.Equal(ClassifyTag("Bool"), "Bool")
+	t.Equal(ClassifyTag("I64"), "I64")
+	t.Equal(ClassifyTag("I32"), "I32")
+	t.Equal(ClassifyTag("U64"), "U64")
+	t.Equal(ClassifyTag("F64"), "F64")
+	t.Equal(ClassifyTag("String"), "Str")
+	t.Equal(ClassifyTag("?String"), "OptStr")
+	t.Equal(ClassifyTag("Option[F64]"), "OptF64")
+	t.Equal(ClassifyTag("List[String]"), "ListStr")
+	t.Equal(ClassifyTag("List[I64]"), "ListI64")
+	t.Equal(ClassifyTag("Map[String, String]"), "None")
+
+	t.Assert(ValidateDefaultValue(.Bool, "true"))
+	t.Assert(ValidateDefaultValue(.Bool, "false"))
+	t.Assert(!ValidateDefaultValue(.Bool, "maybe"))
+	t.Assert(ValidateDefaultValue(.I64, "-42"))
+	t.Assert(!ValidateDefaultValue(.I64, "12.3"))
+	t.Assert(ValidateDefaultValue(.U64, "1024"))
+	t.Assert(!ValidateDefaultValue(.U64, "-1"))
+	t.Assert(ValidateDefaultValue(.F64, "3.14"))
+	t.Assert(ValidateDefaultValue(.F64, "-1.5e-2"))
+	t.Assert(!ValidateDefaultValue(.F64, "nan"))
+}
+
+@Test
+fun TestGenerateFromJsonAndHelpFormatting(t: ^testing.Test) {
+	let out = GenerateFromJson(MakeDemoSnapshotJson())
+	t.Equal(out.diagnostics.Len(), 0)
+	t.Assert(out.files.Has("cli.gen.lin"))
+	let code = out.files.GetOr("cli.gen.lin", "")
+	t.Assert(code.Contains("pub enum CliAction[T]"))
+	t.Assert(code.Contains("def DemoCli {"))
+	t.Assert(code.Contains("def BuildCmd {"))
+	t.Assert(code.Contains("def ServeCmd {"))
+	t.Assert(code.Contains("pub fun Help() -> String"))
+	t.Assert(code.Contains("pub fun HelpFor(subcommand: String) -> String"))
+	t.Assert(code.Contains("pub fun ActiveSubcommand(self) -> String"))
+	t.Assert(code.Contains("pub fun TryParse(args: List[String]) -> CliAction[DemoCli]"))
+	t.Assert(code.Contains("pub fun Parse(args: List[String]) -> DemoCli ! String"))
+	t.Assert(code.Contains("CliGen_ParseI64"))
+	t.Assert(code.Contains("CliGen_ParseI32"))
+	t.Assert(code.Contains("CliGen_ParseU64"))
+	t.Assert(code.Contains("CliGen_ParseF64"))
+	t.Assert(code.Contains("CliGen_ParseBool"))
+
+	let snap = match gen.ParseSnapshot(MakeDemoSnapshotJson()) {
+
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail("ParseSnapshot failed: " + e)
+			return
+		}
+	}
+
+	let extracted = ExtractCommands(snap)
+	t.Equal(extracted.diagnostics.Len(), 0)
+	t.Equal(extracted.commands.Len(), 3)
+
+	let rootHelp = FormatHelpText(extracted.commands[0])
+	t.Assert(rootHelp.Contains("demo 1.2.3"))
+	t.Assert(rootHelp.Contains("Demo developer CLI"))
+	t.Assert(rootHelp.Contains("Usage: demo [OPTIONS] <COMMAND>"))
+	t.Assert(rootHelp.Contains("-v, --verbose"))
+	t.Assert(rootHelp.Contains("-c, --config <FILE>"))
+	t.Assert(rootHelp.Contains("(default: demo.toml)"))
+	t.Assert(rootHelp.Contains("-h, --help"))
+	t.Assert(rootHelp.Contains("-V, --version"))
+	t.Assert(rootHelp.Contains("Commands:"))
+	t.Assert(rootHelp.Contains("build"))
+	t.Assert(rootHelp.Contains("serve"))
+	t.Assert(rootHelp.Contains("Run local HTTP server"), "subcommand inherits about from target @Cli")
+
+	let serveHelp = FormatHelpText(extracted.commands[2])
+	t.Assert(serveHelp.Contains("-p, --port <INT>"))
+	t.Assert(serveHelp.Contains("[required]"))
+	t.Assert(serveHelp.Contains("--max-conns <UINT>"))
+}
+
+@Test
+fun TestEmitToFileAndStaleCleanup(t: ^testing.Test) {
+	let outDir = ".lin/tmp/cli_gen_unit_emit"
+	let diagPath = ".lin/tmp/cli_gen_unit_diag.txt"
+	let out = GenerateFromJson(MakeDemoSnapshotJson())
+	t.Equal(out.EmitTo(outDir, diagPath), 0)
+	t.Assert(fs.Exists(outDir + "/cli.gen.lin"))
+	let written = fs.ReadText(outDir + "/cli.gen.lin").Ok() ?? ""
+	t.Assert(written.Contains("def DemoCli {"))
+
+	_ = fs.Remove(outDir + "/cli.gen.lin")
+	_ = fs.Remove(outDir + "/.lin_gen_manifest")
+	_ = fs.Remove(diagPath)
+}
+
+@Test
+fun TestValidationDiagnostics(t: ^testing.Test) {
+	// 1. Invalid snapshot JSON
+	let badJson = GenerateFromJson("")
+	t.Assert(badJson.diagnostics.Len() > 0)
+	t.Assert(badJson.diagnostics[0].severity == "error")
+
+	// 2. Duplicate flags, reserved flags, bad short flag, bad defaultVal, bad subcommand, bad arg order
+	let invalidSnap = "{\"schemaVersion\":1,\"experimental\":true,\"projectDir\":\"bad\",\"modules\":[],\"structs\":[{\"name\":\"BadCli\",\"modAlias\":\"\",\"file\":\"src/bad.lin\",\"line\":5,\"vis\":\"pub\",\"attrs\":[{\"name\":\"Cli\",\"modAlias\":\"\",\"line\":5,\"args\":[{\"name\":\"name\",\"value\":\"bad\"},{\"name\":\"version\",\"value\":\"0.1.0\"}]}],\"typeParams\":[],\"fields\":[{\"name\":\"a\",\"line\":7,\"type\":\"Bool\",\"resolvedType\":\"Bool\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":7,\"args\":[{\"name\":\"long\",\"value\":\"help\"}]}]},{\"name\":\"b\",\"line\":8,\"type\":\"Bool\",\"resolvedType\":\"Bool\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":8,\"args\":[{\"name\":\"short\",\"value\":\"h\"}]}]},{\"name\":\"c\",\"line\":9,\"type\":\"Bool\",\"resolvedType\":\"Bool\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":9,\"args\":[{\"name\":\"short\",\"value\":\"ab\"}]}]},{\"name\":\"d\",\"line\":10,\"type\":\"I64\",\"resolvedType\":\"I64\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":10,\"args\":[{\"name\":\"defaultVal\",\"value\":\"notanint\"}]}]},{\"name\":\"e1\",\"line\":11,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":11,\"args\":[{\"name\":\"long\",\"value\":\"dup\"},{\"name\":\"short\",\"value\":\"x\"}]}]},{\"name\":\"e2\",\"line\":12,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":12,\"args\":[{\"name\":\"long\",\"value\":\"dup\"}]}]},{\"name\":\"e3\",\"line\":13,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":13,\"args\":[{\"name\":\"short\",\"value\":\"x\"}]}]},{\"name\":\"conflict\",\"line\":14,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":14,\"args\":[]},{\"name\":\"Arg\",\"modAlias\":\"\",\"line\":14,\"args\":[]}]},{\"name\":\"optArg\",\"line\":15,\"type\":\"?String\",\"resolvedType\":\"?String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Arg\",\"modAlias\":\"\",\"line\":15,\"args\":[]}]},{\"name\":\"reqAfterOpt\",\"line\":16,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Arg\",\"modAlias\":\"\",\"line\":16,\"args\":[]}]},{\"name\":\"badSub\",\"line\":17,\"type\":\"?UnknownCmd\",\"resolvedType\":\"?UnknownCmd\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Subcommand\",\"modAlias\":\"\",\"line\":17,\"args\":[]}]}]},{\"name\":\"GenCli\",\"modAlias\":\"\",\"file\":\"src/bad.lin\",\"line\":30,\"vis\":\"pub\",\"attrs\":[{\"name\":\"Cli\",\"modAlias\":\"\",\"line\":30,\"args\":[]}],\"typeParams\":[\"T\"],\"fields\":[]}],\"enums\":[],\"functions\":[]}"
+	let badOut = GenerateFromJson(invalidSnap)
+	t.Assert(!badOut.files.Has("cli.gen.lin"), "must not emit code when validation errors exist")
+	t.Assert(badOut.diagnostics.Len() >= 10, "expected diagnostics for all invalid schema items")
+
+	let allMsgs = StringBuilder.New()
+	for d in badOut.diagnostics {
+		allMsgs.Append(d.message + "\n")
+	}
+	let msgText = allMsgs.Build()
+	t.Assert(msgText.Contains("--help"))
+	t.Assert(msgText.Contains("-h"))
+	t.Assert(msgText.Contains("single ASCII letter"))
+	t.Assert(msgText.Contains("invalid defaultVal"))
+	t.Assert(msgText.Contains("duplicate long flag"))
+	t.Assert(msgText.Contains("duplicate short flag"))
+	t.Assert(msgText.Contains("can only carry one"))
+	t.Assert(msgText.Contains("cannot follow an optional"))
+	t.Assert(msgText.Contains("must have type `?SubStruct`"))
+	t.Assert(msgText.Contains("generic type parameters"))
+}

@@ -1,0 +1,9 @@
+[package]
+name = "cli-gen"
+version = "0.1.0"
+entry = "src"
+description = "Pure-Lin std.gen source generator for strongly typed CLI argument parsing, help text, and subcommand dispatch."
+description_zh = "基于 std.gen 的纯 Lin 命令行源码生成器，为注解结构体生成强类型参数解析、帮助文本与子命令分发。"
+license = "Apache-2.0"
+
+[dependencies]

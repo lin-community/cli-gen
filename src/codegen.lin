@@ -1,0 +1,923 @@
+//! Pure-Lin source code generator emitting strongly typed CLI parsers, `--help` text, and subcommand dispatchers.
+
+import std.gen
+
+/// Escapes a string for embedding inside a Lin double-quoted string literal.
+pub fun EscapeLinString(s: String) -> String {
+	let sb = StringBuilder.New()
+	var i = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b == b'\\' {
+			sb.Append("\\\\")
+		} else if b == b'"' {
+			sb.Append("\\\"")
+		} else if b == b'\n' {
+			sb.Append("\\n")
+		} else if b == b'\r' {
+			sb.Append("\\r")
+		} else if b == b'\t' {
+			sb.Append("\\t")
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+fun QuoteStr(s: String) -> String {
+	"\"" + EscapeLinString(s) + "\""
+}
+
+fun PadRight(s: String, width: I64) -> String {
+	if s.Len() >= width { return s }
+	let sb = StringBuilder.New()
+	sb.Append(s)
+	var i = s.Len()
+	for i < width {
+		sb.AppendByte(b' ')
+		i += 1
+	}
+	sb.Build()
+}
+
+fun LinTypeName(vt: CliValueType) -> String {
+	match vt {
+		.Bool => "Bool"
+		.I64 => "I64"
+		.I32 => "I32"
+		.U64 => "U64"
+		.F64 => "F64"
+		.Str => "String"
+		.OptBool => "?Bool"
+		.OptI64 => "?I64"
+		.OptI32 => "?I32"
+		.OptU64 => "?U64"
+		.OptF64 => "?F64"
+		.OptStr => "?String"
+		.ListStr => "List[String]"
+		.ListI64 => "List[I64]"
+	}
+}
+
+fun DefaultInitExpr(vt: CliValueType, hasDefault: Bool, defaultVal: String) -> String {
+	if !hasDefault {
+		return match vt {
+			.Bool => "false"
+			.I64 => "0"
+			.I32 => "0"
+			.U64 => "0"
+			.F64 => "0.0"
+			.Str => "\"\""
+			.OptBool | .OptI64 | .OptI32 | .OptU64 | .OptF64 | .OptStr => ".None"
+			.ListStr | .ListI64 => "[]"
+		}
+	}
+	match vt {
+		.Bool => defaultVal
+		.I64 => defaultVal
+		.I32 => defaultVal
+		.U64 => defaultVal
+		.F64 => if defaultVal.Contains(".") || defaultVal.Contains("e") || defaultVal.Contains("E") { defaultVal } else { defaultVal + ".0" }
+		.Str => QuoteStr(defaultVal)
+		.OptBool => ".Some(" + defaultVal + ")"
+		.OptI64 => ".Some(" + defaultVal + ")"
+		.OptI32 => ".Some(" + defaultVal + ")"
+		.OptU64 => ".Some(" + defaultVal + ")"
+		.OptF64 => {
+			let fl = if defaultVal.Contains(".") || defaultVal.Contains("e") || defaultVal.Contains("E") { defaultVal } else { defaultVal + ".0" }
+			".Some(" + fl + ")"
+		}
+		.OptStr => ".Some(" + QuoteStr(defaultVal) + ")"
+		.ListStr => "[" + QuoteStr(defaultVal) + "]"
+		.ListI64 => "[" + defaultVal + "]"
+	}
+}
+
+/// Formats the static `--help` text for a `CliCommandSpec`.
+pub fun FormatHelpText(spec: CliCommandSpec) -> String {
+	let sb = StringBuilder.New()
+	if spec.version != "" {
+		sb.Append(spec.appName + " " + spec.version + "\n")
+	}
+	if spec.about != "" {
+		sb.Append(spec.about + "\n")
+	}
+	if spec.version != "" || spec.about != "" {
+		sb.Append("\n")
+	}
+
+	sb.Append("Usage: " + spec.appName + " [OPTIONS]")
+	for a in spec.args {
+		sb.Append(" ")
+		if a.isVariadic {
+			if a.required {
+				sb.Append("<" + a.displayName + ">...")
+			} else {
+				sb.Append("[" + a.displayName + "]...")
+			}
+		} else if a.required {
+			sb.Append("<" + a.displayName + ">")
+		} else {
+			sb.Append("[" + a.displayName + "]")
+		}
+	}
+	if spec.subcommands.Len() > 0 {
+		sb.Append(" <COMMAND>")
+	}
+	sb.Append("\n")
+
+	if spec.args.Len() > 0 {
+		sb.Append("\nArguments:\n")
+		var maxW: I64 = 0
+		for a in spec.args {
+			let lbl = if a.isVariadic {
+				if a.required {
+					"<" + a.displayName + ">..."
+				} else {
+					"[" + a.displayName + "]..."
+				}
+			} else if a.required {
+				"<" + a.displayName + ">"
+			} else {
+				"[" + a.displayName + "]"
+			}
+			if lbl.Len() > maxW {
+				maxW = lbl.Len()
+			}
+		}
+		for a in spec.args {
+			let lbl = if a.isVariadic {
+				if a.required {
+					"<" + a.displayName + ">..."
+				} else {
+					"[" + a.displayName + "]..."
+				}
+			} else if a.required {
+				"<" + a.displayName + ">"
+			} else {
+				"[" + a.displayName + "]"
+			}
+			sb.Append("  " + PadRight(lbl, maxW + 2))
+			sb.Append(a.help)
+			if a.hasDefault && a.defaultVal != "" {
+				if a.help != "" {
+					sb.Append(" ")
+				}
+				sb.Append("(default: " + a.defaultVal + ")")
+			}
+			sb.Append("\n")
+		}
+	}
+
+	sb.Append("\nOptions:\n")
+	let optLabels: List[String] = []
+	let optDescs: List[String] = []
+	var maxOptW: I64 = 0
+	for f in spec.flags {
+		let lsb = StringBuilder.New()
+		if f.shortName != "" {
+			lsb.Append("-" + f.shortName + ", ")
+		} else {
+			lsb.Append("    ")
+		}
+		lsb.Append("--" + f.longName)
+		if !IsBoolFlag(f.valueType) {
+			let vname = if f.valueName != "" { f.valueName } else { DefaultValuePlaceholder(f.valueType) }
+			lsb.Append(" <" + vname + ">")
+		}
+		let lbl = lsb.Build()
+		if lbl.Len() > maxOptW {
+			maxOptW = lbl.Len()
+		}
+		optLabels.Push(lbl)
+
+		let dsb = StringBuilder.New()
+		dsb.Append(f.help)
+		if f.required {
+			if f.help != "" {
+				dsb.Append(" ")
+			}
+			dsb.Append("[required]")
+		} else if f.hasDefault && !IsBoolFlag(f.valueType) {
+			if f.help != "" {
+				dsb.Append(" ")
+			}
+			dsb.Append("(default: " + f.defaultVal + ")")
+		}
+		optDescs.Push(dsb.Build())
+	}
+
+	let helpLbl = "-h, --help"
+	if helpLbl.Len() > maxOptW {
+		maxOptW = helpLbl.Len()
+	}
+	optLabels.Push(helpLbl)
+	optDescs.Push("Print help")
+
+	if spec.version != "" {
+		let verLbl = "-V, --version"
+		if verLbl.Len() > maxOptW {
+			maxOptW = verLbl.Len()
+		}
+		optLabels.Push(verLbl)
+		optDescs.Push("Print version")
+	}
+
+	var oi = 0
+	for oi < optLabels.Len() {
+		sb.Append("  " + PadRight(optLabels[oi], maxOptW + 2) + optDescs[oi] + "\n")
+		oi += 1
+	}
+
+	if spec.subcommands.Len() > 0 {
+		sb.Append("\nCommands:\n")
+		var maxSubW: I64 = 4
+		for sc in spec.subcommands {
+			if sc.cmdName.Len() > maxSubW {
+				maxSubW = sc.cmdName.Len()
+			}
+		}
+		for sc in spec.subcommands {
+			sb.Append("  " + PadRight(sc.cmdName, maxSubW + 2) + sc.about + "\n")
+		}
+		sb.Append("  " + PadRight("help", maxSubW + 2) + "Print this message or the help of a subcommand\n")
+	}
+
+	sb.Build()
+}
+
+struct HelperNeeds {
+	needBool: Bool
+	needI64: Bool
+	needI32: Bool
+	needU64: Bool
+	needF64: Bool
+}
+
+fun MarkTypeNeed(vt: CliValueType, needs: ^HelperNeeds) {
+	match vt {
+		.Bool | .OptBool => {
+			(*needs).needBool = true
+		}
+		.I64 | .OptI64 | .ListI64 => {
+			(*needs).needI64 = true
+		}
+		.I32 | .OptI32 => {
+			(*needs).needI32 = true
+		}
+		.U64 | .OptU64 => {
+			(*needs).needU64 = true
+		}
+		.F64 | .OptF64 => {
+			(*needs).needF64 = true
+		}
+		.Str | .OptStr | .ListStr => {}
+	}
+}
+
+fun EmitHelpers(sb: StringBuilder, needs: HelperNeeds) {
+	sb.Append("/// Outcome of parsing CLI arguments via `TryParse`.\n")
+	sb.Append("pub enum CliAction[T] {\n")
+	sb.Append("\tParsed(T)\n")
+	sb.Append("\tHelp(String)\n")
+	sb.Append("\tVersion(String)\n")
+	sb.Append("\tError(String)\n")
+	sb.Append("}\n\n")
+
+	if needs.needBool {
+		sb.Append("fun CliGen_ParseBool(s: String) -> Bool ! String {\n")
+		sb.Append("\tif s == \"true\" || s == \"1\" || s == \"yes\" { return .Ok(true) }\n")
+		sb.Append("\tif s == \"false\" || s == \"0\" || s == \"no\" { return .Ok(false) }\n")
+		sb.Append("\t.Err(\"invalid boolean value: \" + s)\n")
+		sb.Append("}\n\n")
+	}
+
+	if needs.needI64 || needs.needI32 {
+		sb.Append("fun CliGen_ParseI64(s: String) -> I64 ! String {\n")
+		sb.Append("\tif s.Len() == 0 { return .Err(\"empty integer value\") }\n")
+		sb.Append("\tvar neg = false\n")
+		sb.Append("\tvar i = 0\n")
+		sb.Append("\tif s.ByteAt(0) == b'-' {\n")
+		sb.Append("\t\tneg = true\n")
+		sb.Append("\t\ti = 1\n")
+		sb.Append("\t} else if s.ByteAt(0) == b'+' {\n")
+		sb.Append("\t\ti = 1\n")
+		sb.Append("\t}\n")
+		sb.Append("\tif i >= s.Len() { return .Err(\"invalid integer: \" + s) }\n")
+		sb.Append("\tvar acc: I64 = 0\n")
+		sb.Append("\tfor i < s.Len() {\n")
+		sb.Append("\t\tlet b = s.ByteAt(i)\n")
+		sb.Append("\t\tif b < b'0' || b > b'9' { return .Err(\"invalid integer: \" + s) }\n")
+		sb.Append("\t\tacc = acc * 10 + ((b - b'0') as I64)\n")
+		sb.Append("\t\ti += 1\n")
+		sb.Append("\t}\n")
+		sb.Append("\t.Ok(if neg { 0 - acc } else { acc })\n")
+		sb.Append("}\n\n")
+	}
+
+	if needs.needI32 {
+		sb.Append("fun CliGen_ParseI32(s: String) -> I32 ! String {\n")
+		sb.Append("\tlet v = try CliGen_ParseI64(s)\n")
+		sb.Append("\tif v < -2147483648 || v > 2147483647 { return .Err(\"integer out of I32 range: \" + s) }\n")
+		sb.Append("\t.Ok(v as I32)\n")
+		sb.Append("}\n\n")
+	}
+
+	if needs.needU64 {
+		sb.Append("fun CliGen_ParseU64(s: String) -> U64 ! String {\n")
+		sb.Append("\tif s.Len() == 0 { return .Err(\"empty unsigned integer value\") }\n")
+		sb.Append("\tvar i = 0\n")
+		sb.Append("\tif s.ByteAt(0) == b'+' { i = 1 }\n")
+		sb.Append("\tif i >= s.Len() { return .Err(\"invalid unsigned integer: \" + s) }\n")
+		sb.Append("\tvar acc: U64 = 0\n")
+		sb.Append("\tfor i < s.Len() {\n")
+		sb.Append("\t\tlet b = s.ByteAt(i)\n")
+		sb.Append("\t\tif b < b'0' || b > b'9' { return .Err(\"invalid unsigned integer: \" + s) }\n")
+		sb.Append("\t\tacc = acc * 10 + ((b - b'0') as U64)\n")
+		sb.Append("\t\ti += 1\n")
+		sb.Append("\t}\n")
+		sb.Append("\t.Ok(acc)\n")
+		sb.Append("}\n\n")
+	}
+
+	if needs.needF64 {
+		sb.Append("fun CliGen_ParseF64(s: String) -> F64 ! String {\n")
+		sb.Append("\tif s.Len() == 0 { return .Err(\"empty float value\") }\n")
+		sb.Append("\tvar neg = false\n")
+		sb.Append("\tvar i = 0\n")
+		sb.Append("\tif s.ByteAt(0) == b'-' {\n")
+		sb.Append("\t\tneg = true\n")
+		sb.Append("\t\ti = 1\n")
+		sb.Append("\t} else if s.ByteAt(0) == b'+' {\n")
+		sb.Append("\t\ti = 1\n")
+		sb.Append("\t}\n")
+		sb.Append("\tvar val: F64 = 0.0\n")
+		sb.Append("\tvar digits = 0\n")
+		sb.Append("\tfor i < s.Len() && s.ByteAt(i) >= b'0' && s.ByteAt(i) <= b'9' {\n")
+		sb.Append("\t\tval = val * 10.0 + ((s.ByteAt(i) - b'0') as F64)\n")
+		sb.Append("\t\tdigits += 1\n")
+		sb.Append("\t\ti += 1\n")
+		sb.Append("\t}\n")
+		sb.Append("\tif i < s.Len() && s.ByteAt(i) == b'.' {\n")
+		sb.Append("\t\ti += 1\n")
+		sb.Append("\t\tvar scale: F64 = 0.1\n")
+		sb.Append("\t\tfor i < s.Len() && s.ByteAt(i) >= b'0' && s.ByteAt(i) <= b'9' {\n")
+		sb.Append("\t\t\tval = val + ((s.ByteAt(i) - b'0') as F64) * scale\n")
+		sb.Append("\t\t\tscale = scale * 0.1\n")
+		sb.Append("\t\t\tdigits += 1\n")
+		sb.Append("\t\t\ti += 1\n")
+		sb.Append("\t\t}\n")
+		sb.Append("\t}\n")
+		sb.Append("\tif digits == 0 { return .Err(\"invalid float: \" + s) }\n")
+		sb.Append("\tif i < s.Len() && (s.ByteAt(i) == b'e' || s.ByteAt(i) == b'E') {\n")
+		sb.Append("\t\ti += 1\n")
+		sb.Append("\t\tvar expNeg = false\n")
+		sb.Append("\t\tif i < s.Len() && s.ByteAt(i) == b'-' {\n")
+		sb.Append("\t\t\texpNeg = true\n")
+		sb.Append("\t\t\ti += 1\n")
+		sb.Append("\t\t} else if i < s.Len() && s.ByteAt(i) == b'+' {\n")
+		sb.Append("\t\t\ti += 1\n")
+		sb.Append("\t\t}\n")
+		sb.Append("\t\tvar exp = 0\n")
+		sb.Append("\t\tvar expDigits = 0\n")
+		sb.Append("\t\tfor i < s.Len() && s.ByteAt(i) >= b'0' && s.ByteAt(i) <= b'9' {\n")
+		sb.Append("\t\t\texp = exp * 10 + ((s.ByteAt(i) - b'0') as I64)\n")
+		sb.Append("\t\t\texpDigits += 1\n")
+		sb.Append("\t\t\ti += 1\n")
+		sb.Append("\t\t}\n")
+		sb.Append("\t\tif expDigits == 0 { return .Err(\"invalid float: \" + s) }\n")
+		sb.Append("\t\tvar ei = 0\n")
+		sb.Append("\t\tfor ei < exp {\n")
+		sb.Append("\t\t\tval = if expNeg { val * 0.1 } else { val * 10.0 }\n")
+		sb.Append("\t\t\tei += 1\n")
+		sb.Append("\t\t}\n")
+		sb.Append("\t}\n")
+		sb.Append("\tif i != s.Len() { return .Err(\"invalid float: \" + s) }\n")
+		sb.Append("\t.Ok(if neg { 0.0 - val } else { val })\n")
+		sb.Append("}\n\n")
+	}
+}
+
+fun EmitAssignParsedValue(sb: StringBuilder, indent: String, varName: String, vt: CliValueType, rawExpr: String) {
+	match vt {
+		.Bool => {
+			sb.Append(indent + "match CliGen_ParseBool(" + rawExpr + ") {\n")
+			sb.Append(indent + "\t.Ok(v) => { " + varName + " = v }\n")
+			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
+			sb.Append(indent + "}\n")
+		}
+		.OptBool => {
+			sb.Append(indent + "match CliGen_ParseBool(" + rawExpr + ") {\n")
+			sb.Append(indent + "\t.Ok(v) => { " + varName + " = .Some(v) }\n")
+			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
+			sb.Append(indent + "}\n")
+		}
+		.I64 => {
+			sb.Append(indent + "match CliGen_ParseI64(" + rawExpr + ") {\n")
+			sb.Append(indent + "\t.Ok(v) => { " + varName + " = v }\n")
+			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
+			sb.Append(indent + "}\n")
+		}
+		.OptI64 => {
+			sb.Append(indent + "match CliGen_ParseI64(" + rawExpr + ") {\n")
+			sb.Append(indent + "\t.Ok(v) => { " + varName + " = .Some(v) }\n")
+			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
+			sb.Append(indent + "}\n")
+		}
+		.I32 => {
+			sb.Append(indent + "match CliGen_ParseI32(" + rawExpr + ") {\n")
+			sb.Append(indent + "\t.Ok(v) => { " + varName + " = v }\n")
+			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
+			sb.Append(indent + "}\n")
+		}
+		.OptI32 => {
+			sb.Append(indent + "match CliGen_ParseI32(" + rawExpr + ") {\n")
+			sb.Append(indent + "\t.Ok(v) => { " + varName + " = .Some(v) }\n")
+			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
+			sb.Append(indent + "}\n")
+		}
+		.U64 => {
+			sb.Append(indent + "match CliGen_ParseU64(" + rawExpr + ") {\n")
+			sb.Append(indent + "\t.Ok(v) => { " + varName + " = v }\n")
+			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
+			sb.Append(indent + "}\n")
+		}
+		.OptU64 => {
+			sb.Append(indent + "match CliGen_ParseU64(" + rawExpr + ") {\n")
+			sb.Append(indent + "\t.Ok(v) => { " + varName + " = .Some(v) }\n")
+			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
+			sb.Append(indent + "}\n")
+		}
+		.F64 => {
+			sb.Append(indent + "match CliGen_ParseF64(" + rawExpr + ") {\n")
+			sb.Append(indent + "\t.Ok(v) => { " + varName + " = v }\n")
+			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
+			sb.Append(indent + "}\n")
+		}
+		.OptF64 => {
+			sb.Append(indent + "match CliGen_ParseF64(" + rawExpr + ") {\n")
+			sb.Append(indent + "\t.Ok(v) => { " + varName + " = .Some(v) }\n")
+			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
+			sb.Append(indent + "}\n")
+		}
+		.Str => {
+			sb.Append(indent + varName + " = " + rawExpr + "\n")
+		}
+		.OptStr => {
+			sb.Append(indent + varName + " = .Some(" + rawExpr + ")\n")
+		}
+		.ListStr => {
+			sb.Append(indent + varName + ".Push(" + rawExpr + ")\n")
+		}
+		.ListI64 => {
+			sb.Append(indent + "match CliGen_ParseI64(" + rawExpr + ") {\n")
+			sb.Append(indent + "\t.Ok(v) => { " + varName + ".Push(v) }\n")
+			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
+			sb.Append(indent + "}\n")
+		}
+	}
+}
+
+/// Generates the `def <StructName> { ... }` block for a single `CliCommandSpec`.
+pub fun GenerateCommandDef(spec: CliCommandSpec) -> String {
+	let sb = StringBuilder.New()
+	let helpText = FormatHelpText(spec)
+	let hasShorts = {
+		var found = false
+		for f in spec.flags {
+			if f.shortName != "" {
+				found = true
+			}
+		}
+		found
+	}
+	let hasBoolShorts = {
+		var found = false
+		for f in spec.flags {
+			if f.shortName != "" && IsBoolFlag(f.valueType) {
+				found = true
+			}
+		}
+		found
+	}
+
+	sb.Append("def " + spec.structName + " {\n")
+
+	// 1. Help()
+	sb.Append("\t/// Returns the formatted `--help` usage text for `" + spec.appName + "`.\n")
+	sb.Append("\tpub fun Help() -> String {\n")
+	sb.Append("\t\t" + QuoteStr(helpText) + "\n")
+	sb.Append("\t}\n\n")
+
+	// 2. HelpFor(subcommand) & ActiveSubcommand(self) if subcommands exist
+	if spec.subcommands.Len() > 0 {
+		sb.Append("\t/// Returns the formatted `--help` text for a named subcommand, or this command's help if unknown.\n")
+		sb.Append("\tpub fun HelpFor(subcommand: String) -> String {\n")
+		sb.Append("\t\tmatch subcommand {\n")
+		for sc in spec.subcommands {
+			sb.Append("\t\t\t" + QuoteStr(sc.cmdName) + " => " + sc.targetStruct + ".Help()\n")
+		}
+		sb.Append("\t\t\t_ => " + spec.structName + ".Help()\n")
+		sb.Append("\t\t}\n")
+		sb.Append("\t}\n\n")
+
+		sb.Append("\t/// Returns the name of the matched subcommand, or `\"\"` if none was selected.\n")
+		sb.Append("\tpub fun ActiveSubcommand(self) -> String {\n")
+		for sc in spec.subcommands {
+			sb.Append("\t\tmatch self." + sc.fieldName + " {\n")
+			sb.Append("\t\t\t.Some(_) => return " + QuoteStr(sc.cmdName) + "\n")
+			sb.Append("\t\t\t.None => {}\n")
+			sb.Append("\t\t}\n")
+		}
+		sb.Append("\t\t\"\"\n")
+		sb.Append("\t}\n\n")
+	}
+
+	// 3. TryParse(args)
+	sb.Append("\t/// Parses CLI arguments into `CliAction[" + spec.structName + "]`, separating help/version requests from parse errors.\n")
+	sb.Append("\tpub fun TryParse(args: List[String]) -> CliAction[" + spec.structName + "] {\n")
+
+	// Local variables for flags
+	for f in spec.flags {
+		let vName = "_f_" + f.fieldName
+		let initExpr = DefaultInitExpr(f.valueType, f.hasDefault, f.defaultVal)
+		if IsListType(f.valueType) {
+			sb.Append("\t\tlet " + vName + ": " + LinTypeName(f.valueType) + " = " + initExpr + "\n")
+		} else {
+			sb.Append("\t\tvar " + vName + ": " + LinTypeName(f.valueType) + " = " + initExpr + "\n")
+		}
+		if f.required {
+			sb.Append("\t\tvar _set_" + f.fieldName + " = false\n")
+		}
+	}
+
+	// Local variables for positional args
+	for a in spec.args {
+		let vName = "_a_" + a.fieldName
+		let initExpr = DefaultInitExpr(a.valueType, a.hasDefault, a.defaultVal)
+		if IsListType(a.valueType) {
+			sb.Append("\t\tlet " + vName + ": " + LinTypeName(a.valueType) + " = " + initExpr + "\n")
+		} else {
+			sb.Append("\t\tvar " + vName + ": " + LinTypeName(a.valueType) + " = " + initExpr + "\n")
+		}
+	}
+
+	// Local variables for subcommands
+	for sc in spec.subcommands {
+		sb.Append("\t\tvar _sub_" + sc.fieldName + ": ?" + sc.targetStruct + " = .None\n")
+	}
+
+	sb.Append("\t\tlet _pos: List[String] = []\n")
+	sb.Append("\t\tvar _afterDash = false\n")
+	sb.Append("\t\tvar _i = 0\n")
+	sb.Append("\t\tfor _i < args.Len() {\n")
+	sb.Append("\t\t\tlet _tok = args[_i]\n")
+	sb.Append("\t\t\tif _afterDash {\n")
+	sb.Append("\t\t\t\t_pos.Push(_tok)\n")
+	sb.Append("\t\t\t\t_i += 1\n")
+	sb.Append("\t\t\t\tcontinue\n")
+	sb.Append("\t\t\t}\n")
+	sb.Append("\t\t\tif _tok == \"--\" {\n")
+	sb.Append("\t\t\t\t_afterDash = true\n")
+	sb.Append("\t\t\t\t_i += 1\n")
+	sb.Append("\t\t\t\tcontinue\n")
+	sb.Append("\t\t\t}\n")
+	sb.Append("\t\t\tif _tok == \"-h\" || _tok == \"--help\" {\n")
+	sb.Append("\t\t\t\treturn .Help(" + spec.structName + ".Help())\n")
+	sb.Append("\t\t\t}\n")
+	if spec.version != "" {
+		sb.Append("\t\t\tif _tok == \"-V\" || _tok == \"--version\" {\n")
+		sb.Append("\t\t\t\treturn .Version(" + QuoteStr(spec.appName + " " + spec.version) + ")\n")
+		sb.Append("\t\t\t}\n")
+	}
+
+	// Long flags `--name` or `--name=val`
+	sb.Append("\t\t\tif _tok.StartsWith(\"--\") {\n")
+	if spec.flags.Len() == 0 {
+		sb.Append("\t\t\t\treturn .Error(\"unknown flag: \" + _tok)\n")
+	} else {
+		sb.Append("\t\t\t\tlet _body = _tok.Slice(2, _tok.Len())\n")
+		sb.Append("\t\t\t\tvar _name = _body\n")
+		sb.Append("\t\t\t\tvar _hasEq = false\n")
+		sb.Append("\t\t\t\tvar _eqVal = \"\"\n")
+		sb.Append("\t\t\t\tvar _ei = 0\n")
+		sb.Append("\t\t\t\tfor _ei < _body.Len() {\n")
+		sb.Append("\t\t\t\t\tif _body.ByteAt(_ei) == b'=' {\n")
+		sb.Append("\t\t\t\t\t\t_name = _body.Slice(0, _ei)\n")
+		sb.Append("\t\t\t\t\t\t_eqVal = _body.Slice(_ei + 1, _body.Len())\n")
+		sb.Append("\t\t\t\t\t\t_hasEq = true\n")
+		sb.Append("\t\t\t\t\t\tbreak\n")
+		sb.Append("\t\t\t\t\t}\n")
+		sb.Append("\t\t\t\t\t_ei += 1\n")
+		sb.Append("\t\t\t\t}\n")
+		sb.Append("\t\t\t\tmatch _name {\n")
+		for f in spec.flags {
+			sb.Append("\t\t\t\t\t" + QuoteStr(f.longName) + " => {\n")
+			if IsBoolFlag(f.valueType) {
+				sb.Append("\t\t\t\t\t\tif _hasEq {\n")
+				EmitAssignParsedValue(sb, "\t\t\t\t\t\t\t", "_f_" + f.fieldName, f.valueType, "_eqVal")
+				sb.Append("\t\t\t\t\t\t} else {\n")
+				sb.Append("\t\t\t\t\t\t\t_f_" + f.fieldName + " = true\n")
+				sb.Append("\t\t\t\t\t\t}\n")
+				if f.required {
+					sb.Append("\t\t\t\t\t\t_set_" + f.fieldName + " = true\n")
+				}
+				sb.Append("\t\t\t\t\t\t_i += 1\n")
+			} else {
+				sb.Append("\t\t\t\t\t\tvar _raw = _eqVal\n")
+				sb.Append("\t\t\t\t\t\tif !_hasEq {\n")
+				sb.Append("\t\t\t\t\t\t\tif _i + 1 >= args.Len() {\n")
+				sb.Append("\t\t\t\t\t\t\t\treturn .Error(\"missing value for flag: --" + EscapeLinString(f.longName) + "\")\n")
+				sb.Append("\t\t\t\t\t\t\t}\n")
+				sb.Append("\t\t\t\t\t\t\t_raw = args[_i + 1]\n")
+				sb.Append("\t\t\t\t\t\t\t_i += 2\n")
+				sb.Append("\t\t\t\t\t\t} else {\n")
+				sb.Append("\t\t\t\t\t\t\t_i += 1\n")
+				sb.Append("\t\t\t\t\t\t}\n")
+				EmitAssignParsedValue(sb, "\t\t\t\t\t\t", "_f_" + f.fieldName, f.valueType, "_raw")
+				if f.required {
+					sb.Append("\t\t\t\t\t\t_set_" + f.fieldName + " = true\n")
+				}
+			}
+			sb.Append("\t\t\t\t\t}\n")
+		}
+		sb.Append("\t\t\t\t\t_ => return .Error(\"unknown flag: --\" + _name)\n")
+		sb.Append("\t\t\t\t}\n")
+		sb.Append("\t\t\t\tcontinue\n")
+	}
+	sb.Append("\t\t\t}\n")
+
+	// Short flags `-s`, `-s val`, `-s=val`, or combined bool flags `-vr`
+	sb.Append("\t\t\tif _tok.StartsWith(\"-\") && _tok.Len() >= 2 {\n")
+	sb.Append("\t\t\t\tlet _firstB = _tok.ByteAt(1)\n")
+	sb.Append("\t\t\t\tlet _isNegNum = _firstB >= b'0' && _firstB <= b'9'\n")
+	if !hasShorts {
+		sb.Append("\t\t\t\tif !_isNegNum {\n")
+		sb.Append("\t\t\t\t\treturn .Error(\"unknown flag: \" + _tok)\n")
+		sb.Append("\t\t\t\t}\n")
+	} else {
+		sb.Append("\t\t\t\tif _tok.Len() == 2 || (_tok.Len() > 2 && _tok.ByteAt(2) == b'=') {\n")
+		sb.Append("\t\t\t\t\tlet _sh = _tok.Slice(1, 2)\n")
+		sb.Append("\t\t\t\t\tlet _hasEq = _tok.Len() > 2\n")
+		sb.Append("\t\t\t\t\tlet _eqVal = if _hasEq { _tok.Slice(3, _tok.Len()) } else { \"\" }\n")
+		sb.Append("\t\t\t\t\tmatch _sh {\n")
+		for f in spec.flags {
+			if f.shortName == "" { continue }
+			sb.Append("\t\t\t\t\t\t" + QuoteStr(f.shortName) + " => {\n")
+			if IsBoolFlag(f.valueType) {
+				sb.Append("\t\t\t\t\t\t\tif _hasEq {\n")
+				EmitAssignParsedValue(sb, "\t\t\t\t\t\t\t\t", "_f_" + f.fieldName, f.valueType, "_eqVal")
+				sb.Append("\t\t\t\t\t\t\t} else {\n")
+				sb.Append("\t\t\t\t\t\t\t\t_f_" + f.fieldName + " = true\n")
+				sb.Append("\t\t\t\t\t\t\t}\n")
+				if f.required {
+					sb.Append("\t\t\t\t\t\t\t_set_" + f.fieldName + " = true\n")
+				}
+				sb.Append("\t\t\t\t\t\t\t_i += 1\n")
+				sb.Append("\t\t\t\t\t\t\tcontinue\n")
+			} else {
+				sb.Append("\t\t\t\t\t\t\tvar _raw = _eqVal\n")
+				sb.Append("\t\t\t\t\t\t\tif !_hasEq {\n")
+				sb.Append("\t\t\t\t\t\t\t\tif _i + 1 >= args.Len() {\n")
+				sb.Append("\t\t\t\t\t\t\t\t\treturn .Error(\"missing value for flag: -" + EscapeLinString(f.shortName) + "\")\n")
+				sb.Append("\t\t\t\t\t\t\t\t}\n")
+				sb.Append("\t\t\t\t\t\t\t\t_raw = args[_i + 1]\n")
+				sb.Append("\t\t\t\t\t\t\t\t_i += 2\n")
+				sb.Append("\t\t\t\t\t\t\t} else {\n")
+				sb.Append("\t\t\t\t\t\t\t\t_i += 1\n")
+				sb.Append("\t\t\t\t\t\t\t}\n")
+				EmitAssignParsedValue(sb, "\t\t\t\t\t\t\t", "_f_" + f.fieldName, f.valueType, "_raw")
+				if f.required {
+					sb.Append("\t\t\t\t\t\t\t_set_" + f.fieldName + " = true\n")
+				}
+				sb.Append("\t\t\t\t\t\t\tcontinue\n")
+			}
+			sb.Append("\t\t\t\t\t\t}\n")
+		}
+		sb.Append("\t\t\t\t\t\t_ => {\n")
+		sb.Append("\t\t\t\t\t\t\tif !_isNegNum {\n")
+		sb.Append("\t\t\t\t\t\t\t\treturn .Error(\"unknown flag: -\" + _sh)\n")
+		sb.Append("\t\t\t\t\t\t\t}\n")
+		sb.Append("\t\t\t\t\t\t}\n")
+		sb.Append("\t\t\t\t\t}\n")
+		sb.Append("\t\t\t\t} else if !_isNegNum {\n")
+		if hasBoolShorts {
+			sb.Append("\t\t\t\t\tvar _ci = 1\n")
+			sb.Append("\t\t\t\t\tfor _ci < _tok.Len() {\n")
+			sb.Append("\t\t\t\t\t\tlet _ch = _tok.Slice(_ci, _ci + 1)\n")
+			sb.Append("\t\t\t\t\t\tmatch _ch {\n")
+			for f in spec.flags {
+				if f.shortName == "" || !IsBoolFlag(f.valueType) { continue }
+				sb.Append("\t\t\t\t\t\t\t" + QuoteStr(f.shortName) + " => {\n")
+				sb.Append("\t\t\t\t\t\t\t\t_f_" + f.fieldName + " = true\n")
+				if f.required {
+					sb.Append("\t\t\t\t\t\t\t\t_set_" + f.fieldName + " = true\n")
+				}
+				sb.Append("\t\t\t\t\t\t\t}\n")
+			}
+			sb.Append("\t\t\t\t\t\t\t_ => return .Error(\"unknown or non-boolean short flag in bundle: -\" + _ch)\n")
+			sb.Append("\t\t\t\t\t\t}\n")
+			sb.Append("\t\t\t\t\t\t_ci += 1\n")
+			sb.Append("\t\t\t\t\t}\n")
+			sb.Append("\t\t\t\t\t_i += 1\n")
+			sb.Append("\t\t\t\t\tcontinue\n")
+		} else {
+			sb.Append("\t\t\t\t\treturn .Error(\"unknown flag: \" + _tok)\n")
+		}
+		sb.Append("\t\t\t\t}\n")
+	}
+	sb.Append("\t\t\t}\n")
+
+	// Subcommand dispatch or positional collection
+	if spec.subcommands.Len() > 0 {
+		sb.Append("\t\t\tif _tok == \"help\" {\n")
+		sb.Append("\t\t\t\tif _i + 1 < args.Len() {\n")
+		sb.Append("\t\t\t\t\treturn .Help(" + spec.structName + ".HelpFor(args[_i + 1]))\n")
+		sb.Append("\t\t\t\t}\n")
+		sb.Append("\t\t\t\treturn .Help(" + spec.structName + ".Help())\n")
+		sb.Append("\t\t\t}\n")
+		sb.Append("\t\t\tlet _subArgs: List[String] = []\n")
+		sb.Append("\t\t\tvar _si = _i + 1\n")
+		sb.Append("\t\t\tfor _si < args.Len() {\n")
+		sb.Append("\t\t\t\t_subArgs.Push(args[_si])\n")
+		sb.Append("\t\t\t\t_si += 1\n")
+		sb.Append("\t\t\t}\n")
+		sb.Append("\t\t\tmatch _tok {\n")
+		for sc in spec.subcommands {
+			sb.Append("\t\t\t\t" + QuoteStr(sc.cmdName) + " => {\n")
+			sb.Append("\t\t\t\t\tmatch " + sc.targetStruct + ".TryParse(_subArgs) {\n")
+			sb.Append("\t\t\t\t\t\t.Parsed(v) => {\n")
+			sb.Append("\t\t\t\t\t\t\t_sub_" + sc.fieldName + " = .Some(v)\n")
+			sb.Append("\t\t\t\t\t\t\tbreak\n")
+			sb.Append("\t\t\t\t\t\t}\n")
+			sb.Append("\t\t\t\t\t\t.Help(h) => return .Help(h)\n")
+			sb.Append("\t\t\t\t\t\t.Version(v) => return .Version(v)\n")
+			sb.Append("\t\t\t\t\t\t.Error(e) => return .Error(e)\n")
+			sb.Append("\t\t\t\t\t}\n")
+			sb.Append("\t\t\t\t}\n")
+		}
+		if spec.args.Len() > 0 {
+			sb.Append("\t\t\t\t_ => {\n")
+			sb.Append("\t\t\t\t\t_pos.Push(_tok)\n")
+			sb.Append("\t\t\t\t\t_i += 1\n")
+			sb.Append("\t\t\t\t}\n")
+		} else {
+			sb.Append("\t\t\t\t_ => return .Error(\"unknown subcommand: \" + _tok)\n")
+		}
+		sb.Append("\t\t\t}\n")
+	} else {
+		sb.Append("\t\t\t_pos.Push(_tok)\n")
+		sb.Append("\t\t\t_i += 1\n")
+	}
+	sb.Append("\t\t}\n")
+
+	// Validate required flags
+	for f in spec.flags {
+		if f.required {
+			sb.Append("\t\tif !_set_" + f.fieldName + " {\n")
+			sb.Append("\t\t\treturn .Error(\"missing required flag: --" + EscapeLinString(f.longName) + "\")\n")
+			sb.Append("\t\t}\n")
+		}
+	}
+
+	// Bind positional arguments
+	if spec.args.Len() > 0 {
+		sb.Append("\t\tvar _posIdx = 0\n")
+		for a in spec.args {
+			let vName = "_a_" + a.fieldName
+			if a.isVariadic {
+				sb.Append("\t\tfor _posIdx < _pos.Len() {\n")
+				EmitAssignParsedValue(sb, "\t\t\t", vName, a.valueType, "_pos[_posIdx]")
+				sb.Append("\t\t\t_posIdx += 1\n")
+				sb.Append("\t\t}\n")
+				if a.required {
+					sb.Append("\t\tif " + vName + ".Len() == 0 {\n")
+					sb.Append("\t\t\treturn .Error(\"missing required argument: <" + EscapeLinString(a.displayName) + ">\")\n")
+					sb.Append("\t\t}\n")
+				}
+			} else {
+				sb.Append("\t\tif _posIdx < _pos.Len() {\n")
+				EmitAssignParsedValue(sb, "\t\t\t", vName, a.valueType, "_pos[_posIdx]")
+				sb.Append("\t\t\t_posIdx += 1\n")
+				if a.required {
+					sb.Append("\t\t} else {\n")
+					sb.Append("\t\t\treturn .Error(\"missing required argument: <" + EscapeLinString(a.displayName) + ">\")\n")
+				}
+				sb.Append("\t\t}\n")
+			}
+		}
+		sb.Append("\t\tif _posIdx < _pos.Len() {\n")
+		sb.Append("\t\t\treturn .Error(\"unexpected argument: \" + _pos[_posIdx])\n")
+		sb.Append("\t\t}\n")
+	} else {
+		sb.Append("\t\tif _pos.Len() > 0 {\n")
+		sb.Append("\t\t\treturn .Error(\"unexpected argument: \" + _pos[0])\n")
+		sb.Append("\t\t}\n")
+	}
+
+	// Construct resulting struct
+	sb.Append("\t\t.Parsed(" + spec.structName + "{\n")
+	for f in spec.flags {
+		sb.Append("\t\t\t" + f.fieldName + ": _f_" + f.fieldName + "\n")
+	}
+	for a in spec.args {
+		sb.Append("\t\t\t" + a.fieldName + ": _a_" + a.fieldName + "\n")
+	}
+	for sc in spec.subcommands {
+		sb.Append("\t\t\t" + sc.fieldName + ": _sub_" + sc.fieldName + "\n")
+	}
+	for ef in spec.extraFields {
+		sb.Append("\t\t\t" + ef.fieldName + ": " + DefaultInitExpr(ef.valueType, false, "") + "\n")
+	}
+	sb.Append("\t\t})\n")
+	sb.Append("\t}\n\n")
+
+	// 4. Parse(args) convenience wrapper
+	sb.Append("\t/// Parses CLI arguments into `" + spec.structName + "`, returning `.Err` on parse errors or help/version text.\n")
+	sb.Append("\tpub fun Parse(args: List[String]) -> " + spec.structName + " ! String {\n")
+	sb.Append("\t\tmatch " + spec.structName + ".TryParse(args) {\n")
+	sb.Append("\t\t\t.Parsed(v) => .Ok(v)\n")
+	sb.Append("\t\t\t.Help(h) => .Err(h)\n")
+	sb.Append("\t\t\t.Version(v) => .Err(v)\n")
+	sb.Append("\t\t\t.Error(e) => .Err(e)\n")
+	sb.Append("\t\t}\n")
+	sb.Append("\t}\n")
+
+	sb.Append("}\n")
+	sb.Build()
+}
+
+/// Generates complete `.gen.lin` source code for a validated list of `CliCommandSpec`s.
+pub fun GenerateSource(specs: List[CliCommandSpec]) -> String {
+	if specs.Len() == 0 { return "" }
+	let sb = StringBuilder.New()
+	sb.Append("// Code generated by cli-gen. DO NOT EDIT.\n\n")
+
+	let needs = box HelperNeeds{
+		needBool: false
+		needI64: false
+		needI32: false
+		needU64: false
+		needF64: false
+	}
+	for spec in specs {
+		for f in spec.flags {
+			MarkTypeNeed(f.valueType, needs)
+		}
+		for a in spec.args {
+			MarkTypeNeed(a.valueType, needs)
+		}
+	}
+	EmitHelpers(sb, *needs)
+
+	var i = 0
+	for i < specs.Len() {
+		if i > 0 {
+			sb.Append("\n")
+		}
+		sb.Append(GenerateCommandDef(specs[i]))
+		i += 1
+	}
+	sb.Build()
+}
+
+/// Runs `cli-gen` against a parsed `std.gen.Snapshot` and returns a `std.gen.GenOutput`.
+pub fun GenerateFromSnapshot(snap: gen.Snapshot) -> gen.GenOutput {
+	var out = gen.GenOutput.New()
+	let extracted = ExtractCommands(snap)
+	var hasErr = false
+	for d in extracted.diagnostics {
+		if d.severity == "error" {
+			hasErr = true
+			out.Error(d.file, d.line, d.message)
+		} else {
+			out.Warning(d.file, d.line, d.message)
+		}
+	}
+	if !hasErr && extracted.commands.Len() > 0 {
+		out.AddFile("cli.gen.lin", GenerateSource(extracted.commands))
+	}
+	out
+}
+
+/// Parses a semantic snapshot JSON string and generates `cli.gen.lin` into a `std.gen.GenOutput`.
+pub fun GenerateFromJson(snapshotJson: String) -> gen.GenOutput {
+	var out = gen.GenOutput.New()
+	let snap = match gen.ParseSnapshot(snapshotJson) {
+		.Ok(s) => s
+		.Err(e) => {
+			out.Error("lin.toml", 1, "cli-gen: " + e)
+			return out
+		}
+	}
+	GenerateFromSnapshot(snap)
+}
+
+/// Standard `[[generators]]` (`phase = "sem"`) entry point reading `LIN_GEN_*` environment variables.
+pub fun RunGenerator() -> I64 {
+	let inp = gen.ReadInput()
+	let out = GenerateFromJson(inp.snapshotJson)
+	out.Emit()
+}
