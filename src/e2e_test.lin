@@ -8,8 +8,15 @@ import std.strings
 fun FindLinBinary() -> String {
 	let home = os.Env("LIN_HOME")
 	if home != "" {
-		let cand = if os.HostOS() == "windows" { home + "\\bin\\lin.exe" } else { home + "/bin/lin" }
-		if fs.Exists(cand) { return cand }
+		if os.HostOS() == "windows" {
+			for cand in [home + "\\bin\\lin.exe", home + "\\.lin\\bin\\lin.exe"] {
+				if fs.Exists(cand) { return cand }
+			}
+		} else {
+			for cand in [home + "/bin/lin", home + "/.lin/bin/lin"] {
+				if fs.Exists(cand) { return cand }
+			}
+		}
 	}
 	"lin"
 }
@@ -244,6 +251,61 @@ fun TestEndToEndSemGeneratorCompileAndRun(t: ^testing.Test) {
 				.Err(_) => return 32
 			}
 
+			// 8. Integer overflow / range / malicious float exponent checks
+			match BuildCmd.TryParse(["-j", "9223372036854775807"]) {
+				.Parsed(b) => {
+					if b.jobs != 9223372036854775807 { return 33 }
+				}
+				_ => return 34
+			}
+			match BuildCmd.TryParse(["-j", "-9223372036854775808"]) {
+				.Parsed(b) => {
+					if b.jobs != -9223372036854775807 - 1 { return 35 }
+				}
+				_ => return 36
+			}
+			match BuildCmd.TryParse(["-j", "9223372036854775808"]) {
+				.Error(e) => {
+					if !e.Contains("out of range") { return 37 }
+				}
+				_ => return 38
+			}
+			match DemoCli.TryParse(["serve", "-p", "2147483648"]) {
+				.Error(e) => {
+					if !e.Contains("I32 range") { return 39 }
+				}
+				_ => return 40
+			}
+			match DemoCli.TryParse(["serve", "-p", "-2147483649"]) {
+				.Error(e) => {
+					if !e.Contains("I32 range") { return 41 }
+				}
+				_ => return 42
+			}
+			match DemoCli.TryParse(["serve", "-p", "8080", "--max-conns", "18446744073709551615"]) {
+				.Parsed(cli) => {
+					match cli.serve {
+						.Some(sv) => {
+							if sv.maxConns != 18446744073709551615 { return 43 }
+						}
+						.None => return 44
+					}
+				}
+				_ => return 45
+			}
+			match DemoCli.TryParse(["serve", "-p", "8080", "--max-conns", "18446744073709551616"]) {
+				.Error(e) => {
+					if !e.Contains("out of range") { return 46 }
+				}
+				_ => return 47
+			}
+			match DemoCli.TryParse(["serve", "-p", "8080", "--timeout", "1e999999999"]) {
+				.Error(e) => {
+					if !e.Contains("float out of range") { return 48 }
+				}
+				_ => return 49
+			}
+
 			0
 		}
 		"""
@@ -255,7 +317,7 @@ fun TestEndToEndSemGeneratorCompileAndRun(t: ^testing.Test) {
 	// Remove stale stamp to force fresh generation
 	_ = fs.Remove(projDir + "/.lin/gen/cli-gen/.lin_gen_stamp")
 
-	let outExe = projDir + "/e2e_demo_bin" + if os.HostOS() == "windows" { ".exe" } else { "" }
+	let outExe = projDir + "/e2e_demo_bin" + (if os.HostOS() == "windows" { ".exe" } else { "" })
 	let checkCmd = QuoteShellArg(linBin) + " check --deny-warnings " + QuoteShellArg(projDir)
 	t.Equal(os.RunCmd(checkCmd), 0, "lin check --deny-warnings on generated CLI project must pass with zero warnings")
 
@@ -376,6 +438,20 @@ fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 			if !h.Contains("Usage: calc [OPTIONS] <OP> <BASE> [NUMS]...") { return 13 }
 			if !h.Contains("Arguments:") || !h.Contains("<OP>") || !h.Contains("[NUMS]...") { return 14 }
 
+			// 5. Integer overflow and minimum I64 positional parsing
+			match CalcCli.TryParse(["sum", "9223372036854775808"]) {
+				.Error(e) => {
+					if !e.Contains("out of range") { return 15 }
+				}
+				_ => return 16
+			}
+			match CalcCli.TryParse(["sum", "-9223372036854775808"]) {
+				.Parsed(c) => {
+					if c.base != -9223372036854775807 - 1 { return 17 }
+				}
+				_ => return 18
+			}
+
 			0
 		}
 		"""
@@ -385,7 +461,7 @@ fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 	})
 	_ = fs.Remove(projDir + "/.lin/gen/cli-gen/.lin_gen_stamp")
 
-	let outExe = projDir + "/e2e_pos_bin" + if os.HostOS() == "windows" { ".exe" } else { "" }
+	let outExe = projDir + "/e2e_pos_bin" + (if os.HostOS() == "windows" { ".exe" } else { "" })
 	let checkCmd = QuoteShellArg(linBin) + " check --deny-warnings " + QuoteShellArg(projDir)
 	t.Equal(os.RunCmd(checkCmd), 0, "lin check --deny-warnings on positional CLI project must pass")
 

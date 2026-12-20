@@ -1,6 +1,7 @@
 //! Semantic model extraction and validation for `@Cli`, `@Flag`, `@Arg`, and `@Subcommand` structs.
 
 import std.gen
+import std.strings
 
 /// Supported CLI scalar, optional, and repeatable value types.
 pub enum CliValueType {
@@ -76,20 +77,27 @@ pub struct CliCommandSpec {
 	pub extraFields: List[CliExtraFieldSpec]
 }
 
-/// Converts a `camelCase`, `PascalCase`, or `snake_case` identifier to `kebab-case`.
+/// Converts a `camelCase`, `PascalCase`, acronym (`HTTPServer`), or `snake_case` identifier to `kebab-case`.
 pub fun ToKebabCase(s: String) -> String {
 	let sb = StringBuilder.New()
 	var i = 0
+	let n = s.Len()
 	var prevDash = true
-	for i < s.Len() {
+	for i < n {
 		let b = s.ByteAt(i)
 		if b == b'_' || b == b'-' {
 			if !prevDash {
 				sb.AppendByte(b'-')
 				prevDash = true
 			}
-		} else if b >= b'A' && b <= b'Z' {
-			if i > 0 && !prevDash {
+			i += 1
+			continue
+		}
+		if b >= b'A' && b <= b'Z' {
+			let prevLower = i > 0 && s.ByteAt(i - 1) >= b'a' && s.ByteAt(i - 1) <= b'z'
+			let prevUpper = i > 0 && s.ByteAt(i - 1) >= b'A' && s.ByteAt(i - 1) <= b'Z'
+			let nextLower = i + 1 < n && s.ByteAt(i + 1) >= b'a' && s.ByteAt(i + 1) <= b'z'
+			if !prevDash && (prevLower || prevUpper && nextLower) {
 				sb.AppendByte(b'-')
 			}
 			sb.AppendByte(b + 32)
@@ -200,19 +208,35 @@ fun IsAsciiAlphaNum(b: U8) -> Bool {
 	b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' || b >= b'0' && b <= b'9'
 }
 
-fun IsValidIntStr(s: String, allowNeg: Bool) -> Bool {
+const I64_MAX_MAG: U64 = 9223372036854775807 as U64
+const I64_MIN_MAG: U64 = 9223372036854775808 as U64
+const I32_MAX_MAG: U64 = 2147483647 as U64
+const I32_MIN_MAG: U64 = 2147483648 as U64
+const U64_MAX_MAG: U64 = 18446744073709551615 as U64
+
+/// Parses a strict decimal integer literal (no leading `+`) into `(magnitude, negative)` if within range.
+fun ParseIntLiteral(s: String, allowNeg: Bool, maxPos: U64, maxNeg: U64) -> Bool {
 	if s.Len() == 0 { return false }
 	var i = 0
+	var neg = false
 	if s.ByteAt(0) == b'-' {
 		if !allowNeg { return false }
+		neg = true
 		i = 1
 	} else if s.ByteAt(0) == b'+' {
-		i = 1
+		return false
 	}
 	if i >= s.Len() { return false }
+	let limit = if neg { maxNeg } else { maxPos }
+	var acc: U64 = 0 as U64
 	for i < s.Len() {
 		let b = s.ByteAt(i)
 		if b < b'0' || b > b'9' { return false }
+		let d = (b - b'0') as U64
+		let div10 = limit / 10 as U64
+		let mod10 = limit % 10 as U64
+		if acc > div10 || acc == div10 && d > mod10 { return false }
+		acc = acc * 10 as U64 + d
 		i += 1
 	}
 	true
@@ -221,22 +245,25 @@ fun IsValidIntStr(s: String, allowNeg: Bool) -> Bool {
 fun IsValidFloatStr(s: String) -> Bool {
 	if s.Len() == 0 { return false }
 	var i = 0
-	if s.ByteAt(0) == b'-' || s.ByteAt(0) == b'+' {
+	if s.ByteAt(0) == b'+' { return false }
+	if s.ByteAt(0) == b'-' {
 		i = 1
 	}
-	var digits = 0
+	var intDigits = 0
 	for i < s.Len() && s.ByteAt(i) >= b'0' && s.ByteAt(i) <= b'9' {
-		digits += 1
+		intDigits += 1
 		i += 1
 	}
+	if intDigits == 0 { return false }
 	if i < s.Len() && s.ByteAt(i) == b'.' {
 		i += 1
+		var fracDigits = 0
 		for i < s.Len() && s.ByteAt(i) >= b'0' && s.ByteAt(i) <= b'9' {
-			digits += 1
+			fracDigits += 1
 			i += 1
 		}
+		if fracDigits == 0 { return false }
 	}
-	if digits == 0 { return false }
 	if i < s.Len() && (s.ByteAt(i) == b'e' || s.ByteAt(i) == b'E') {
 		i += 1
 		if i < s.Len() && (s.ByteAt(i) == b'-' || s.ByteAt(i) == b'+') {
@@ -249,15 +276,20 @@ fun IsValidFloatStr(s: String) -> Bool {
 		}
 		if expDigits == 0 { return false }
 	}
-	i == s.Len()
+	if i != s.Len() { return false }
+	match F64.Parse(s) {
+		.Some(v) => v == v && v * 0.0 == 0.0
+		.None => false
+	}
 }
 
-/// Validates whether `raw` is a legal default value string for `vt`.
+/// Validates whether `raw` is a legal, in-range default value string for `vt`.
 pub fun ValidateDefaultValue(vt: CliValueType, raw: String) -> Bool {
 	match vt {
 		.Bool | .OptBool => raw == "true" || raw == "false"
-		.I64 | .I32 | .OptI64 | .OptI32 | .ListI64 => IsValidIntStr(raw, true)
-		.U64 | .OptU64 => IsValidIntStr(raw, false)
+		.I64 | .OptI64 | .ListI64 => ParseIntLiteral(raw, true, I64_MAX_MAG, I64_MIN_MAG)
+		.I32 | .OptI32 => ParseIntLiteral(raw, true, I32_MAX_MAG, I32_MIN_MAG)
+		.U64 | .OptU64 => ParseIntLiteral(raw, false, U64_MAX_MAG, 0 as U64)
 		.F64 | .OptF64 => IsValidFloatStr(raw)
 		.Str | .OptStr | .ListStr => true
 	}

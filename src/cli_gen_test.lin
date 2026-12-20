@@ -34,6 +34,9 @@ fun TestNameConversionsAndTypeClassification(t: ^testing.Test) {
 	t.Equal(ToKebabCase("maxRetries"), "max-retries")
 	t.Equal(ToKebabCase("dry_run"), "dry-run")
 	t.Equal(ToKebabCase("port"), "port")
+	t.Equal(ToKebabCase("HTTPServer"), "http-server")
+	t.Equal(ToKebabCase("XMLHttpRequest"), "xml-http-request")
+	t.Equal(ToKebabCase("already-kebab"), "already-kebab")
 
 	t.Equal(ToUpperSnake("targetFile"), "TARGET_FILE")
 	t.Equal(ToUpperSnake("output-dir"), "OUTPUT_DIR")
@@ -60,6 +63,25 @@ fun TestNameConversionsAndTypeClassification(t: ^testing.Test) {
 	t.Assert(ValidateDefaultValue(.F64, "3.14"))
 	t.Assert(ValidateDefaultValue(.F64, "-1.5e-2"))
 	t.Assert(!ValidateDefaultValue(.F64, "nan"))
+	t.Assert(ValidateDefaultValue(.I64, "9223372036854775807"))
+	t.Assert(ValidateDefaultValue(.I64, "-9223372036854775808"))
+	t.Assert(!ValidateDefaultValue(.I64, "9223372036854775808"))
+	t.Assert(!ValidateDefaultValue(.I64, "-9223372036854775809"))
+	t.Assert(!ValidateDefaultValue(.I64, "+5"))
+	t.Assert(ValidateDefaultValue(.I32, "2147483647"))
+	t.Assert(ValidateDefaultValue(.I32, "-2147483648"))
+	t.Assert(!ValidateDefaultValue(.I32, "2147483648"))
+	t.Assert(!ValidateDefaultValue(.I32, "-2147483649"))
+	t.Assert(ValidateDefaultValue(.U64, "0"))
+	t.Assert(ValidateDefaultValue(.U64, "18446744073709551615"))
+	t.Assert(!ValidateDefaultValue(.U64, "18446744073709551616"))
+	t.Assert(!ValidateDefaultValue(.U64, "+1"))
+	t.Assert(!ValidateDefaultValue(.U64, "-1"))
+	t.Assert(ValidateDefaultValue(.F64, "1"))
+	t.Assert(!ValidateDefaultValue(.F64, "+1.5"))
+	t.Assert(!ValidateDefaultValue(.F64, "1."))
+	t.Assert(!ValidateDefaultValue(.F64, ".5"))
+	t.Assert(!ValidateDefaultValue(.F64, "1e9999"))
 }
 
 @Test
@@ -82,9 +104,11 @@ fun TestGenerateFromJsonAndHelpFormatting(t: ^testing.Test) {
 	t.Assert(code.Contains("CliGen_ParseU64"))
 	t.Assert(code.Contains("CliGen_ParseF64"))
 	t.Assert(code.Contains("CliGen_ParseBool"))
+	t.Assert(code.Contains("integer out of range"))
+	t.Assert(code.Contains("unsigned integer out of range"))
+	t.Assert(code.Contains("float out of range"))
 
 	let snap = match gen.ParseSnapshot(MakeDemoSnapshotJson()) {
-
 		.Ok(s) => s
 		.Err(e) => {
 			t.Fail("ParseSnapshot failed: " + e)
