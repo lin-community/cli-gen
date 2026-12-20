@@ -82,6 +82,11 @@ fun TestNameConversionsAndTypeClassification(t: ^testing.Test) {
 	t.Assert(!ValidateDefaultValue(.F64, "1."))
 	t.Assert(!ValidateDefaultValue(.F64, ".5"))
 	t.Assert(!ValidateDefaultValue(.F64, "1e9999"))
+	t.Assert(ValidateDefaultValue(.I64, "999999999999999999"))
+	t.Assert(!ValidateDefaultValue(.I64, "9999999999999999999"))
+	t.Assert(ValidateDefaultValue(.F64, "1e308"))
+	t.Assert(!ValidateDefaultValue(.F64, "1e309"))
+	t.Assert(ValidateDefaultValue(.F64, "1E+5"))
 }
 
 @Test

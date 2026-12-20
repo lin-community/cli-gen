@@ -305,6 +305,50 @@ fun TestEndToEndSemGeneratorCompileAndRun(t: ^testing.Test) {
 				}
 				_ => return 49
 			}
+			match BuildCmd.TryParse(["-j", "9999999999999999999"]) {
+				.Error(e) => {
+					if !e.Contains("out of range") { return 50 }
+				}
+				_ => return 51
+			}
+			match DemoCli.TryParse(["serve", "-p", "-2147483648"]) {
+				.Parsed(cli) => {
+					match cli.serve {
+						.Some(sv) => {
+							if sv.port != -2147483647 - 1 { return 52 }
+						}
+						.None => return 53
+					}
+				}
+				_ => return 54
+			}
+			match DemoCli.TryParse(["serve", "-p", "2147483647"]) {
+				.Parsed(cli) => {
+					match cli.serve {
+						.Some(sv) => {
+							if sv.port != 2147483647 { return 55 }
+						}
+						.None => return 56
+					}
+				}
+				_ => return 57
+			}
+			match DemoCli.TryParse(["serve", "-p", "8080", "--timeout", "1e-999999999"]) {
+				.Parsed(cli) => {
+					match cli.serve {
+						.Some(sv) => {
+							match sv.timeout {
+								.Some(tv) => {
+									if tv != 0.0 { return 58 }
+								}
+								.None => return 59
+							}
+						}
+						.None => return 60
+					}
+				}
+				_ => return 61
+			}
 
 			0
 		}
@@ -386,6 +430,27 @@ fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 			@cli_gen.Flag(short: "s", defaultVal: "1.5", help: "Scale factor")
 			pub scale: F64
 
+			@cli_gen.Flag(short: "m", defaultVal: "-9223372036854775808", help: "Minimum I64")
+			pub minI64: I64
+
+			@cli_gen.Flag(short: "M", defaultVal: "9223372036854775807", help: "Maximum I64")
+			pub maxI64: I64
+
+			@cli_gen.Flag(short: "n", defaultVal: "-2147483648", help: "Minimum I32")
+			pub minI32: I32
+
+			@cli_gen.Flag(short: "x", defaultVal: "2147483647", help: "Maximum I32")
+			pub maxI32: I32
+
+			@cli_gen.Flag(short: "u", defaultVal: "18446744073709551615", help: "Maximum U64")
+			pub maxU64: U64
+
+			@cli_gen.Flag(short: "f", defaultVal: "-1.5e-2", help: "Negative float exponent")
+			pub negExpF64: F64
+
+			@cli_gen.Flag(short: "g", defaultVal: "1e308", help: "Large float")
+			pub bigF64: F64
+
 			@cli_gen.Arg(name: "OP", help: "Operation name")
 			pub op: String
 
@@ -407,6 +472,13 @@ fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 					if c.op != "sum" || c.base != -10 { return 3 }
 					if c.nums.Len() != 2 || c.nums[0] != -5 || c.nums[1] != 20 { return 4 }
 					if c.extraZero != 0 { return 5 }
+					if c.minI64 != -9223372036854775807 - 1 { return 19 }
+					if c.maxI64 != 9223372036854775807 { return 20 }
+					if c.minI32 != -2147483647 - 1 { return 21 }
+					if c.maxI32 != 2147483647 { return 22 }
+					if c.maxU64 != 18446744073709551615 { return 23 }
+					if c.negExpF64 > -0.014 || c.negExpF64 < -0.016 { return 24 }
+					if c.bigF64 < 1.0e307 { return 25 }
 				}
 				_ => return 6
 			}
