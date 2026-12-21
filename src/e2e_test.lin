@@ -542,3 +542,97 @@ fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 
 	t.Equal(os.RunCmd(QuoteShellArg(outExe)), 0, "compiled positional CLI binary must pass all assertions")
 }
+
+@Test
+fun TestEndToEndDollarSignEscaping(t: ^testing.Test) {
+	let linBin = FindLinBinary()
+	let verCheck = if os.HostOS() == "windows" { os.RunCmd(QuoteShellArg(linBin) + " version >nul 2>&1") } else { os.RunCmd(QuoteShellArg(linBin) + " version >/dev/null 2>&1") }
+	if verCheck != 0 { return }
+
+	let projDir = ".lin/tmp/cli_gen_e2e_dollar"
+	let genDir = projDir + "/tools/cligen"
+	let srcDir = projDir + "/src"
+	let depSrcDir = projDir + "/deps/cli_gen/src"
+	_ = fs.EnsureDir(genDir)
+	_ = fs.EnsureDir(srcDir)
+	_ = fs.EnsureDir(depSrcDir)
+
+	let pkgAbs = FindCliGenPkgDir()
+	let depToml = "[package]\nname = \"cli_gen\"\nversion = \"0.1.0\"\nentry = \"src\"\n"
+	t.Assert(match fs.WriteText(projDir + "/deps/cli_gen/lin.toml", depToml) {
+		.Ok(_) => true
+		.Err(_) => false
+	})
+	for f in ["attrs.lin", "model.lin", "codegen.lin"] {
+		let content = fs.ReadText(pkgAbs + "/src/" + f).Ok() ?? ""
+		t.Assert(match fs.WriteText(depSrcDir + "/" + f, content) {
+			.Ok(_) => true
+			.Err(_) => false
+		})
+	}
+
+	let rootToml = "[package]\nname = \"e2e_dollar\"\nversion = \"0.1.0\"\nentry = \"src\"\n\n[dependencies]\ncli_gen = { path = \"deps/cli_gen\" }\n\n[[generators]]\nname = \"cli-gen\"\nphase = \"sem\"\nentry = \"tools/cligen\"\n"
+	t.Assert(match fs.WriteText(projDir + "/lin.toml", rootToml) {
+		.Ok(_) => true
+		.Err(_) => false
+	})
+
+	let genToml = "[package]\nname = \"cligen_runner\"\nversion = \"0.1.0\"\nentry = \"main.lin\"\n\n[dependencies]\ncli_gen = { path = \"../../deps/cli_gen\" }\n"
+	t.Assert(match fs.WriteText(genDir + "/lin.toml", genToml) {
+		.Ok(_) => true
+		.Err(_) => false
+	})
+
+	let genMain = "import cli_gen\n\npub fun Main() -> I64 {\n\tcli_gen.RunGenerator()\n}\n"
+	t.Assert(match fs.WriteText(genDir + "/main.lin", genMain) {
+		.Ok(_) => true
+		.Err(_) => false
+	})
+
+	let appMain = """
+		import cli_gen
+
+		@cli_gen.Cli(name: "esc", about: "Inject \\\${HOME} and \\\${expr}")
+		pub struct EscCli {
+			@cli_gen.Flag(long: "token", defaultVal: "\\\${HOME}", help: "Uses \\\${expr} and \\\${HOME}")
+			pub token: String
+		}
+
+		pub fun Main() -> I64 {
+			let dollar = "$"
+			let expectedHome = dollar + "{HOME}"
+			let expectedExpr = dollar + "{expr}"
+			let h = EscCli.Help()
+			if !h.Contains("Inject " + expectedHome + " and " + expectedExpr) { return 1 }
+			if !h.Contains("Uses " + expectedExpr + " and " + expectedHome) { return 2 }
+			match EscCli.TryParse([]) {
+				.Parsed(c) => {
+					if c.token != expectedHome { return 3 }
+				}
+				_ => return 4
+			}
+			0
+		}
+		"""
+	t.Assert(match fs.WriteText(srcDir + "/main.lin", appMain) {
+		.Ok(_) => true
+		.Err(_) => false
+	})
+	_ = fs.Remove(projDir + "/.lin/gen/cli-gen/.lin_gen_stamp")
+
+	let outExe = projDir + "/e2e_dollar_bin" + (if os.HostOS() == "windows" { ".exe" } else { "" })
+	let checkCmd = QuoteShellArg(linBin) + " check --deny-warnings " + QuoteShellArg(projDir)
+	t.Equal(os.RunCmd(checkCmd), 0, "lin check --deny-warnings on dollar-injected CLI project must pass")
+
+	let genPath = projDir + "/.lin/gen/cli-gen/cli.gen.lin"
+	let genSrc = fs.ReadText(genPath).Ok() ?? ""
+	t.Assert(genSrc.Contains("\\" + "$" + "{HOME}"), "generated source must escape dollar before `{`")
+	t.Assert(genSrc.Contains("\\" + "$" + "{expr}"), "generated source must escape dollar before interpolation expression")
+
+	let buildCmd = QuoteShellArg(linBin) + " build " + QuoteShellArg(projDir) + " -o " + QuoteShellArg(outExe)
+	let buildRc = os.RunCmd(buildCmd)
+	t.Equal(buildRc, 0, "lin build on dollar-injected CLI project must succeed")
+
+	let runRc = os.RunCmd(QuoteShellArg(outExe))
+	t.Equal(runRc, 0, "compiled CLI binary must preserve literal dollar-brace text")
+}

@@ -18,6 +18,8 @@ pub fun EscapeLinString(s: String) -> String {
 			sb.Append("\\r")
 		} else if b == b'\t' {
 			sb.Append("\\t")
+		} else if b == b'$' {
+			sb.Append("\\$")
 		} else {
 			sb.AppendByte(b)
 		}

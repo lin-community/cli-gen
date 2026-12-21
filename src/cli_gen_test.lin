@@ -189,3 +189,23 @@ fun TestValidationDiagnostics(t: ^testing.Test) {
 	t.Assert(msgText.Contains("must have type `?SubStruct`"))
 	t.Assert(msgText.Contains("generic type parameters"))
 }
+
+@Test
+fun TestEscapeLinStringDollarInjection(t: ^testing.Test) {
+	// `${expr}` inside a generated Lin string literal would trigger interpolation unless `$` is escaped.
+	let dollar = "$"
+	t.Equal(EscapeLinString("\${HOME}"), "\\" + dollar + "{HOME}")
+	t.Equal(EscapeLinString("\${expr}"), "\\" + dollar + "{expr}")
+	t.Equal(EscapeLinString(dollar), "\\" + dollar)
+	t.Equal(EscapeLinString("a\\b\"c\nd\te\r"), "a\\\\b\\\"c\\nd\\te\\r")
+
+	let snapshot = "{\"schemaVersion\":1,\"experimental\":true,\"projectDir\":\"esc\",\"modules\":[],\"structs\":[{\"name\":\"EscCli\",\"modAlias\":\"\",\"file\":\"src/esc.lin\",\"line\":3,\"vis\":\"pub\",\"attrs\":[{\"name\":\"Cli\",\"modAlias\":\"cli_gen\",\"line\":3,\"args\":[{\"name\":\"name\",\"value\":\"esc\"},{\"name\":\"about\",\"value\":\"Inject \${HOME} and \${expr}\"}]}],\"typeParams\":[],\"fields\":[{\"name\":\"token\",\"line\":5,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":5,\"args\":[{\"name\":\"long\",\"value\":\"token\"},{\"name\":\"defaultVal\",\"value\":\"\${HOME}\"},{\"name\":\"help\",\"value\":\"Uses \${expr} and $\"}]}]}],\"enums\":[],\"functions\":[]}"
+	let out = GenerateFromJson(snapshot)
+	t.Equal(out.diagnostics.Len(), 0)
+	t.Assert(out.files.Has("cli.gen.lin"))
+	let code = out.files.GetOr("cli.gen.lin", "")
+	t.Assert(code.Contains("def EscCli {"))
+	t.Assert(code.Contains("\\" + dollar + "{HOME}"))
+	t.Assert(code.Contains("\\" + dollar + "{expr}"))
+	t.Assert(code.Contains("Uses \\" + dollar + "{expr} and \\" + dollar))
+}
