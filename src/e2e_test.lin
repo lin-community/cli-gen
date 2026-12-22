@@ -3,12 +3,13 @@
 import std.testing
 import std.fs
 import std.os
+import std.process
 import std.strings
 
 fun FindLinBinary() -> String {
 	let home = os.Env("LIN_HOME")
 	if home != "" {
-		if os.HostOS() == "windows" {
+		if os.HostOs() == "windows" {
 			for cand in [home + "\\bin\\lin.exe", home + "\\.lin\\bin\\lin.exe"] {
 				if fs.Exists(cand) { return cand }
 			}
@@ -21,35 +22,42 @@ fun FindLinBinary() -> String {
 	"lin"
 }
 
-fun QuoteShellArg(s: String) -> String {
-	if os.HostOS() == "windows" {
-		let norm = s.Replace("/", "\\")
-		if norm.Contains(" ") { return "\"" + norm + "\"" }
-		return norm
+fun HasLinBinary(linBin: String) -> Bool {
+	var cmd = process.Command.New(linBin)
+	cmd.Arg("version")
+	match cmd.Output() {
+		.Ok(out) => out.status == 0
+		.Err(_) => false
 	}
-	"'" + s.Replace("'", "'\\''") + "'"
 }
 
-fun FindCliGenPkgDir() -> String {
-	let cwd = (os.Cwd().Ok() ?? ".").Replace("\\", "/")
-	let toml = fs.ReadText(cwd + "/lin.toml").Ok() ?? ""
-	if toml.Contains("name = \"cli-gen\"") { return cwd }
-	if fs.Exists("D:/Lin/projects/cli-gen/lin.toml") {
-		return "D:/Lin/projects/cli-gen"
+fun RunProgram(program: String, args: List[String]) -> I64 {
+	var cmd = process.Command.New(program)
+	for a in args {
+		cmd.Arg(a)
 	}
+	match cmd.Output() {
+		.Ok(out) => out.status
+		.Err(_) => -1
+	}
+}
+
+fun FindCliGenPkgDir(t: ^testing.Test) -> String {
+	let cwd = t.AssertOk(os.Cwd()).Replace("\\", "/")
+	let toml = t.AssertOk(fs.ReadText(cwd + "/lin.toml"))
+	t.Assert(toml.Contains("name = \"cli-gen\""), "e2e must run from the cli-gen repository root")
 	cwd
 }
 
 @Test
 fun TestEndToEndSemGeneratorCompileAndRun(t: ^testing.Test) {
 	let linBin = FindLinBinary()
-	let verCheck = if os.HostOS() == "windows" { os.RunCmd(QuoteShellArg(linBin) + " version >nul 2>&1") } else { os.RunCmd(QuoteShellArg(linBin) + " version >/dev/null 2>&1") }
-	if verCheck != 0 {
+	if !HasLinBinary(linBin) {
 		// Skip subprocess compiler invocation only if `lin` is not on PATH / LIN_HOME.
 		return
 	}
 
-	let projDir = ".lin/tmp/cli_gen_e2e_proj"
+	let projDir = t.TempDir() + "/e2e_proj"
 	let genDir = projDir + "/tools/cligen"
 	let srcDir = projDir + "/src"
 	let depSrcDir = projDir + "/deps/cli_gen/src"
@@ -57,14 +65,14 @@ fun TestEndToEndSemGeneratorCompileAndRun(t: ^testing.Test) {
 	_ = fs.EnsureDir(srcDir)
 	_ = fs.EnsureDir(depSrcDir)
 
-	let pkgAbs = FindCliGenPkgDir()
+	let pkgAbs = FindCliGenPkgDir(t)
 	let depToml = "[package]\nname = \"cli_gen\"\nversion = \"0.1.0\"\nentry = \"src\"\n"
 	t.Assert(match fs.WriteText(projDir + "/deps/cli_gen/lin.toml", depToml) {
 		.Ok(_) => true
 		.Err(_) => false
 	})
 	for f in ["attrs.lin", "model.lin", "codegen.lin"] {
-		let content = fs.ReadText(pkgAbs + "/src/" + f).Ok() ?? ""
+		let content = t.AssertOk(fs.ReadText(pkgAbs + "/src/" + f))
 		t.Assert(content.Len() > 0, "must read cli-gen source file: " + f)
 		t.Assert(match fs.WriteText(depSrcDir + "/" + f, content) {
 			.Ok(_) => true
@@ -350,6 +358,38 @@ fun TestEndToEndSemGeneratorCompileAndRun(t: ^testing.Test) {
 				_ => return 61
 			}
 
+			// Strict numeric parsing rejects whitespace-padded values (no implicit Trim).
+			match DemoCli.TryParse(["serve", "-p", " 8080"]) {
+				.Error(e) => {
+					if !e.Contains("invalid integer") { return 62 }
+				}
+				_ => return 63
+			}
+			match DemoCli.TryParse(["serve", "-p", "8080 "]) {
+				.Error(e) => {
+					if !e.Contains("invalid integer") { return 64 }
+				}
+				_ => return 65
+			}
+			match BuildCmd.TryParse(["-j", " 4"]) {
+				.Error(e) => {
+					if !e.Contains("invalid integer") { return 66 }
+				}
+				_ => return 67
+			}
+			match DemoCli.TryParse(["serve", "-p", "8080", "--timeout", " 1.5"]) {
+				.Error(e) => {
+					if !e.Contains("invalid float") { return 68 }
+				}
+				_ => return 69
+			}
+			match DemoCli.TryParse(["serve", "-p", "8080", "--timeout=1.5x"]) {
+				.Error(e) => {
+					if !e.Contains("invalid float") { return 70 }
+				}
+				_ => return 71
+			}
+
 			0
 		}
 		"""
@@ -361,25 +401,22 @@ fun TestEndToEndSemGeneratorCompileAndRun(t: ^testing.Test) {
 	// Remove stale stamp to force fresh generation
 	_ = fs.Remove(projDir + "/.lin/gen/cli-gen/.lin_gen_stamp")
 
-	let outExe = projDir + "/e2e_demo_bin" + (if os.HostOS() == "windows" { ".exe" } else { "" })
-	let checkCmd = QuoteShellArg(linBin) + " check --deny-warnings " + QuoteShellArg(projDir)
-	t.Equal(os.RunCmd(checkCmd), 0, "lin check --deny-warnings on generated CLI project must pass with zero warnings")
+	let outExe = projDir + "/e2e_demo_bin" + (if os.HostOs() == "windows" { ".exe" } else { "" })
+	t.Equal(RunProgram(linBin, ["check", "--deny-warnings", projDir]), 0, "lin check --deny-warnings on generated CLI project must pass with zero warnings")
 
-	let buildCmd = QuoteShellArg(linBin) + " build " + QuoteShellArg(projDir) + " -o " + QuoteShellArg(outExe)
-	let buildRc = os.RunCmd(buildCmd)
+	let buildRc = RunProgram(linBin, ["build", projDir, "-o", outExe])
 	t.Equal(buildRc, 0, "lin build with cli-gen sem generator must succeed")
 
-	let runRc = os.RunCmd(QuoteShellArg(outExe))
+	let runRc = RunProgram(outExe, [])
 	t.Equal(runRc, 0, "compiled e2e CLI binary must pass all runtime assertions")
 }
 
 @Test
 fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 	let linBin = FindLinBinary()
-	let verCheck = if os.HostOS() == "windows" { os.RunCmd(QuoteShellArg(linBin) + " version >nul 2>&1") } else { os.RunCmd(QuoteShellArg(linBin) + " version >/dev/null 2>&1") }
-	if verCheck != 0 { return }
+	if !HasLinBinary(linBin) { return }
 
-	let projDir = ".lin/tmp/cli_gen_e2e_pos"
+	let projDir = t.TempDir() + "/e2e_pos"
 	let genDir = projDir + "/tools/cligen"
 	let srcDir = projDir + "/src"
 	let depSrcDir = projDir + "/deps/cli_gen/src"
@@ -387,14 +424,14 @@ fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 	_ = fs.EnsureDir(srcDir)
 	_ = fs.EnsureDir(depSrcDir)
 
-	let pkgAbs = FindCliGenPkgDir()
+	let pkgAbs = FindCliGenPkgDir(t)
 	let depToml = "[package]\nname = \"cli_gen\"\nversion = \"0.1.0\"\nentry = \"src\"\n"
 	t.Assert(match fs.WriteText(projDir + "/deps/cli_gen/lin.toml", depToml) {
 		.Ok(_) => true
 		.Err(_) => false
 	})
 	for f in ["attrs.lin", "model.lin", "codegen.lin"] {
-		let content = fs.ReadText(pkgAbs + "/src/" + f).Ok() ?? ""
+		let content = t.AssertOk(fs.ReadText(pkgAbs + "/src/" + f))
 		t.Assert(match fs.WriteText(depSrcDir + "/" + f, content) {
 			.Ok(_) => true
 			.Err(_) => false
@@ -533,23 +570,20 @@ fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 	})
 	_ = fs.Remove(projDir + "/.lin/gen/cli-gen/.lin_gen_stamp")
 
-	let outExe = projDir + "/e2e_pos_bin" + (if os.HostOS() == "windows" { ".exe" } else { "" })
-	let checkCmd = QuoteShellArg(linBin) + " check --deny-warnings " + QuoteShellArg(projDir)
-	t.Equal(os.RunCmd(checkCmd), 0, "lin check --deny-warnings on positional CLI project must pass")
+	let outExe = projDir + "/e2e_pos_bin" + (if os.HostOs() == "windows" { ".exe" } else { "" })
+	t.Equal(RunProgram(linBin, ["check", "--deny-warnings", projDir]), 0, "lin check --deny-warnings on positional CLI project must pass")
 
-	let buildCmd = QuoteShellArg(linBin) + " build " + QuoteShellArg(projDir) + " -o " + QuoteShellArg(outExe)
-	t.Equal(os.RunCmd(buildCmd), 0, "lin build on positional CLI project must succeed")
+	t.Equal(RunProgram(linBin, ["build", projDir, "-o", outExe]), 0, "lin build on positional CLI project must succeed")
 
-	t.Equal(os.RunCmd(QuoteShellArg(outExe)), 0, "compiled positional CLI binary must pass all assertions")
+	t.Equal(RunProgram(outExe, []), 0, "compiled positional CLI binary must pass all assertions")
 }
 
 @Test
 fun TestEndToEndDollarSignEscaping(t: ^testing.Test) {
 	let linBin = FindLinBinary()
-	let verCheck = if os.HostOS() == "windows" { os.RunCmd(QuoteShellArg(linBin) + " version >nul 2>&1") } else { os.RunCmd(QuoteShellArg(linBin) + " version >/dev/null 2>&1") }
-	if verCheck != 0 { return }
+	if !HasLinBinary(linBin) { return }
 
-	let projDir = ".lin/tmp/cli_gen_e2e_dollar"
+	let projDir = t.TempDir() + "/e2e_dollar"
 	let genDir = projDir + "/tools/cligen"
 	let srcDir = projDir + "/src"
 	let depSrcDir = projDir + "/deps/cli_gen/src"
@@ -557,14 +591,14 @@ fun TestEndToEndDollarSignEscaping(t: ^testing.Test) {
 	_ = fs.EnsureDir(srcDir)
 	_ = fs.EnsureDir(depSrcDir)
 
-	let pkgAbs = FindCliGenPkgDir()
+	let pkgAbs = FindCliGenPkgDir(t)
 	let depToml = "[package]\nname = \"cli_gen\"\nversion = \"0.1.0\"\nentry = \"src\"\n"
 	t.Assert(match fs.WriteText(projDir + "/deps/cli_gen/lin.toml", depToml) {
 		.Ok(_) => true
 		.Err(_) => false
 	})
 	for f in ["attrs.lin", "model.lin", "codegen.lin"] {
-		let content = fs.ReadText(pkgAbs + "/src/" + f).Ok() ?? ""
+		let content = t.AssertOk(fs.ReadText(pkgAbs + "/src/" + f))
 		t.Assert(match fs.WriteText(depSrcDir + "/" + f, content) {
 			.Ok(_) => true
 			.Err(_) => false
@@ -620,19 +654,17 @@ fun TestEndToEndDollarSignEscaping(t: ^testing.Test) {
 	})
 	_ = fs.Remove(projDir + "/.lin/gen/cli-gen/.lin_gen_stamp")
 
-	let outExe = projDir + "/e2e_dollar_bin" + (if os.HostOS() == "windows" { ".exe" } else { "" })
-	let checkCmd = QuoteShellArg(linBin) + " check --deny-warnings " + QuoteShellArg(projDir)
-	t.Equal(os.RunCmd(checkCmd), 0, "lin check --deny-warnings on dollar-injected CLI project must pass")
+	let outExe = projDir + "/e2e_dollar_bin" + (if os.HostOs() == "windows" { ".exe" } else { "" })
+	t.Equal(RunProgram(linBin, ["check", "--deny-warnings", projDir]), 0, "lin check --deny-warnings on dollar-injected CLI project must pass")
 
 	let genPath = projDir + "/.lin/gen/cli-gen/cli.gen.lin"
-	let genSrc = fs.ReadText(genPath).Ok() ?? ""
+	let genSrc = t.AssertOk(fs.ReadText(genPath))
 	t.Assert(genSrc.Contains("\\" + "$" + "{HOME}"), "generated source must escape dollar before `{`")
 	t.Assert(genSrc.Contains("\\" + "$" + "{expr}"), "generated source must escape dollar before interpolation expression")
 
-	let buildCmd = QuoteShellArg(linBin) + " build " + QuoteShellArg(projDir) + " -o " + QuoteShellArg(outExe)
-	let buildRc = os.RunCmd(buildCmd)
+	let buildRc = RunProgram(linBin, ["build", projDir, "-o", outExe])
 	t.Equal(buildRc, 0, "lin build on dollar-injected CLI project must succeed")
 
-	let runRc = os.RunCmd(QuoteShellArg(outExe))
+	let runRc = RunProgram(outExe, [])
 	t.Equal(runRc, 0, "compiled CLI binary must preserve literal dollar-brace text")
 }

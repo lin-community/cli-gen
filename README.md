@@ -20,7 +20,7 @@ Pure-Lin `std.gen` source code generator that generates strongly typed CLI argum
 
 ### Usage
 
-1. Add `cli-gen` to your `lin.toml` (Lin `0.17.1+`) and register a `phase = "sem"` generator:
+1. Add `cli-gen` to your `lin.toml` (Lin `0.20.0+`) and register a `phase = "sem"` generator:
 
 ```toml
 [dependencies]
@@ -92,7 +92,7 @@ pub fun Main() -> I64 {
 ### Public API
 
 - **Attributes (`src/attrs.lin`)**: `@Cli`, `@Flag`, `@Arg`, `@Subcommand`
-- **Model & Validation (`src/model.lin`)**: `CliValueType`, `CliFlagSpec`, `CliArgSpec`, `CliSubcmdSpec`, `CliCommandSpec`, `ExtractResult`, `ExtractCommands`, `ClassifyValueType`, `ValidateDefaultValue`, `ToKebabCase`, `ToUpperSnake`
+- **Model & Validation (`src/model.lin`)**: `CliValueType`, `CliFlagSpec`, `CliArgSpec`, `CliSubcmdSpec`, `CliExtraFieldSpec`, `CliCommandSpec`, `ExtractResult`, `ExtractCommands`, `ClassifyValueType`, `IsBoolFlag`, `IsOptionalType`, `IsListType`, `DefaultValuePlaceholder`, `ValidateDefaultValue`, `ToKebabCase`, `ToUpperSnake`
 - **Code Generation (`src/codegen.lin`)**: `RunGenerator`, `GenerateFromJson`, `GenerateFromSnapshot`, `GenerateSource`, `GenerateCommandDef`, `FormatHelpText`, `EscapeLinString`
 
 ### Development
@@ -101,6 +101,7 @@ pub fun Main() -> I64 {
 lin fmt --check .
 lin check --deny-warnings .
 lin test --no-cache -v .
+lin bench . --samples 5 --time 200ms
 ```
 
 ---
@@ -121,6 +122,7 @@ lin test --no-cache -v .
 lin fmt --check .
 lin check --deny-warnings .
 lin test --no-cache -v .
+lin bench . --samples 5 --time 200ms
 ```
 
 ## License

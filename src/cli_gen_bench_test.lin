@@ -1,0 +1,89 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+import std.gen
+
+fun BenchSnapshotJson() -> String {
+	"{\"schemaVersion\":1,\"experimental\":true,\"projectDir\":\"bench\",\"modules\":[],\"structs\":[{\"name\":\"BenchCli\",\"modAlias\":\"\",\"file\":\"src/bench.lin\",\"line\":1,\"vis\":\"pub\",\"attrs\":[{\"name\":\"Cli\",\"modAlias\":\"cli_gen\",\"line\":1,\"args\":[{\"name\":\"name\",\"value\":\"bench\"},{\"name\":\"about\",\"value\":\"Benchmark CLI\"},{\"name\":\"version\",\"value\":\"1.0.0\"}]}],\"typeParams\":[],\"fields\":[{\"name\":\"verbose\",\"line\":3,\"type\":\"Bool\",\"resolvedType\":\"Bool\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":3,\"args\":[{\"name\":\"short\",\"value\":\"v\"},{\"name\":\"help\",\"value\":\"Enable verbose logging\"}]}]},{\"name\":\"config\",\"line\":4,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":4,\"args\":[{\"name\":\"short\",\"value\":\"c\"},{\"name\":\"defaultVal\",\"value\":\"bench.toml\"},{\"name\":\"help\",\"value\":\"Config file\"},{\"name\":\"valueName\",\"value\":\"FILE\"}]}]},{\"name\":\"jobs\",\"line\":5,\"type\":\"I64\",\"resolvedType\":\"I64\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":5,\"args\":[{\"name\":\"short\",\"value\":\"j\"},{\"name\":\"defaultVal\",\"value\":\"4\"},{\"name\":\"help\",\"value\":\"Worker threads\"}]}]},{\"name\":\"port\",\"line\":6,\"type\":\"I32\",\"resolvedType\":\"I32\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":6,\"args\":[{\"name\":\"short\",\"value\":\"p\"},{\"name\":\"help\",\"value\":\"Listen port\"}]}]},{\"name\":\"maxConns\",\"line\":7,\"type\":\"U64\",\"resolvedType\":\"U64\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":7,\"args\":[{\"name\":\"defaultVal\",\"value\":\"1024\"},{\"name\":\"help\",\"value\":\"Maximum connections\"}]}]},{\"name\":\"timeout\",\"line\":8,\"type\":\"?F64\",\"resolvedType\":\"?F64\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":8,\"args\":[{\"name\":\"help\",\"value\":\"Request timeout\"}]}]},{\"name\":\"feature\",\"line\":9,\"type\":\"List[String]\",\"resolvedType\":\"List[String]\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":9,\"args\":[{\"name\":\"short\",\"value\":\"F\"},{\"name\":\"help\",\"value\":\"Feature flags\"}]}]},{\"name\":\"target\",\"line\":10,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Arg\",\"modAlias\":\"cli_gen\",\"line\":10,\"args\":[{\"name\":\"name\",\"value\":\"TARGET\"},{\"name\":\"help\",\"value\":\"Entry package\"},{\"name\":\"required\",\"value\":\"false\"},{\"name\":\"defaultVal\",\"value\":\".\"}]}]},{\"name\":\"files\",\"line\":11,\"type\":\"List[I64]\",\"resolvedType\":\"List[I64]\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Arg\",\"modAlias\":\"cli_gen\",\"line\":11,\"args\":[{\"name\":\"name\",\"value\":\"FILES\"},{\"name\":\"help\",\"value\":\"Extra numeric inputs\"},{\"name\":\"required\",\"value\":\"false\"}]}]},{\"name\":\"serve\",\"line\":12,\"type\":\"?ServeCmd\",\"resolvedType\":\"?ServeCmd\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Subcommand\",\"modAlias\":\"cli_gen\",\"line\":12,\"args\":[{\"name\":\"name\",\"value\":\"serve\"}]}]}]},{\"name\":\"ServeCmd\",\"modAlias\":\"\",\"file\":\"src/bench.lin\",\"line\":16,\"vis\":\"pub\",\"attrs\":[{\"name\":\"Cli\",\"modAlias\":\"cli_gen\",\"line\":16,\"args\":[{\"name\":\"name\",\"value\":\"serve\"},{\"name\":\"about\",\"value\":\"Run local HTTP server\"}]}],\"typeParams\":[],\"fields\":[{\"name\":\"host\",\"line\":18,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":18,\"args\":[{\"name\":\"short\",\"value\":\"H\"},{\"name\":\"defaultVal\",\"value\":\"127.0.0.1\"},{\"name\":\"help\",\"value\":\"Bind address\"}]}]},{\"name\":\"port\",\"line\":19,\"type\":\"I32\",\"resolvedType\":\"I32\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":19,\"args\":[{\"name\":\"short\",\"value\":\"p\"},{\"name\":\"required\",\"value\":\"true\"},{\"name\":\"help\",\"value\":\"Listen port\"}]}]}]}],\"enums\":[],\"functions\":[]}"
+}
+
+fun BenchSnapshot() -> gen.Snapshot {
+	match gen.ParseSnapshot(BenchSnapshotJson()) {
+		.Ok(s) => s
+		.Err(e) => panic ("bench snapshot must parse: " + e.ToString())
+	}
+}
+
+@Bench
+fun BenchEscapeLinStringPlain(b: ^testing.Bench) {
+	let s = "Generate strongly typed CLI parsing, aligned help output, and subcommand dispatch."
+	b.SetBytes(s.Len())
+	b.Iter(() => { b.Keep(EscapeLinString(s).Len()) })
+}
+
+@Bench
+fun BenchEscapeLinStringSpecial(b: ^testing.Bench) {
+	let s = "Inject \${HOME} and \${expr}\n\t\"quoted\"\\path$"
+	b.SetBytes(s.Len())
+	b.Iter(() => { b.Keep(EscapeLinString(s).Len()) })
+}
+
+@Bench
+fun BenchToKebabCaseMixed(b: ^testing.Bench) {
+	let s = "HTTPRequestHandler"
+	b.SetBytes(s.Len())
+	b.Iter(() => { b.Keep(ToKebabCase(s).Len()) })
+}
+
+@Bench
+fun BenchValidateDefaultValues(b: ^testing.Bench) {
+	b.Iter(() => {
+		let ok = ValidateDefaultValue(.I64, "9223372036854775807") && ValidateDefaultValue(.F64, "1.5e-2")
+		b.Keep(ok)
+	})
+}
+
+@Bench
+fun BenchParseSnapshot(b: ^testing.Bench) {
+	let json = BenchSnapshotJson()
+	b.SetBytes(json.Len())
+	b.Iter(() => {
+		match gen.ParseSnapshot(json) {
+			.Ok(s) => b.Keep(s.structs.Len())
+			.Err(_) => b.Keep(0)
+		}
+	})
+}
+
+@Bench
+fun BenchExtractCommands(b: ^testing.Bench) {
+	let snap = BenchSnapshot()
+	b.Iter(() => {
+		let ex = ExtractCommands(snap)
+		b.Keep(ex.commands.Len() + ex.diagnostics.Len())
+	})
+}
+
+@Bench
+fun BenchFormatHelpText(b: ^testing.Bench) {
+	let snap = BenchSnapshot()
+	let ex = ExtractCommands(snap)
+	b.Iter(() => { b.Keep(FormatHelpText(ex.commands[0]).Len()) })
+}
+
+@Bench
+fun BenchGenerateSource(b: ^testing.Bench) {
+	let snap = BenchSnapshot()
+	let ex = ExtractCommands(snap)
+	b.Iter(() => { b.Keep(GenerateSource(ex.commands).Len()) })
+}
+
+@Bench
+fun BenchGenerateFromJson(b: ^testing.Bench) {
+	let json = BenchSnapshotJson()
+	b.SetBytes(json.Len())
+	b.Iter(() => {
+		let out = GenerateFromJson(json)
+		b.Keep(out.files.Len() + out.diagnostics.Len())
+	})
+}

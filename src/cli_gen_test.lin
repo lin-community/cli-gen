@@ -116,7 +116,7 @@ fun TestGenerateFromJsonAndHelpFormatting(t: ^testing.Test) {
 	let snap = match gen.ParseSnapshot(MakeDemoSnapshotJson()) {
 		.Ok(s) => s
 		.Err(e) => {
-			t.Fail("ParseSnapshot failed: " + e)
+			t.Fail("ParseSnapshot failed: " + e.ToString())
 			return
 		}
 	}
@@ -147,17 +147,60 @@ fun TestGenerateFromJsonAndHelpFormatting(t: ^testing.Test) {
 
 @Test
 fun TestEmitToFileAndStaleCleanup(t: ^testing.Test) {
-	let outDir = ".lin/tmp/cli_gen_unit_emit"
-	let diagPath = ".lin/tmp/cli_gen_unit_diag.txt"
+	let tmpDir = t.TempDir()
+	let outDir = tmpDir + "/gen_out"
+	let diagPath = tmpDir + "/diag.txt"
 	let out = GenerateFromJson(MakeDemoSnapshotJson())
 	t.Equal(out.EmitTo(outDir, diagPath), 0)
 	t.Assert(fs.Exists(outDir + "/cli.gen.lin"))
-	let written = fs.ReadText(outDir + "/cli.gen.lin").Ok() ?? ""
+	let written = t.AssertOk(fs.ReadText(outDir + "/cli.gen.lin"))
 	t.Assert(written.Contains("def DemoCli {"))
+}
 
-	_ = fs.Remove(outDir + "/cli.gen.lin")
-	_ = fs.Remove(outDir + "/.lin_gen_manifest")
-	_ = fs.Remove(diagPath)
+@Test
+fun TestValidateDefaultValueRejectsWhitespaceAndEmpty(t: ^testing.Test) {
+	t.Assert(!ValidateDefaultValue(.Bool, ""))
+	t.Assert(!ValidateDefaultValue(.Bool, " true"))
+	t.Assert(!ValidateDefaultValue(.I64, ""))
+	t.Assert(!ValidateDefaultValue(.I64, " 42"))
+	t.Assert(!ValidateDefaultValue(.I64, "42 "))
+	t.Assert(!ValidateDefaultValue(.I64, "\t42"))
+	t.Assert(!ValidateDefaultValue(.I64, "4 2"))
+	t.Assert(!ValidateDefaultValue(.U64, " 0"))
+	t.Assert(!ValidateDefaultValue(.F64, ""))
+	t.Assert(!ValidateDefaultValue(.F64, " 1.5"))
+	t.Assert(!ValidateDefaultValue(.F64, "1.5 "))
+	t.Assert(!ValidateDefaultValue(.F64, "1.5e 2"))
+	t.Assert(ValidateDefaultValue(.Str, "  keep spaces  "))
+}
+
+@Test
+fun TestEmptyAndMalformedSnapshotsStructuredErrors(t: ^testing.Test) {
+	let cases = ["", "   \n\t ", "{", "[]", "{\"schemaVersion\":0}", "{\"schemaVersion\":2}"]
+	for raw in cases {
+		let out = GenerateFromJson(raw)
+		t.Assert(!out.files.Has("cli.gen.lin"))
+		t.Equal(out.diagnostics.Len(), 1)
+		t.Assert(out.diagnostics[0].severity == .Error)
+		t.Assert(out.diagnostics[0].message.StartsWith("cli-gen: "))
+	}
+	let validEmpty = "{\"schemaVersion\":1,\"projectDir\":\"empty\",\"modules\":[],\"structs\":[],\"enums\":[],\"functions\":[]}"
+	let emptyOut = GenerateFromJson(validEmpty)
+	t.Equal(emptyOut.diagnostics.Len(), 0)
+	t.Assert(!emptyOut.files.Has("cli.gen.lin"))
+	t.Equal(GenerateSource([]), "")
+}
+
+@Test
+fun TestEmptyDefaultValueAndWhitespaceDiagnostics(t: ^testing.Test) {
+	let snap = "{\"schemaVersion\":1,\"experimental\":true,\"projectDir\":\"ws\",\"modules\":[],\"structs\":[{\"name\":\"WsCli\",\"modAlias\":\"\",\"file\":\"src/ws.lin\",\"line\":3,\"vis\":\"pub\",\"attrs\":[{\"name\":\"Cli\",\"modAlias\":\"cli_gen\",\"line\":3,\"args\":[{\"name\":\"name\",\"value\":\"ws\"}]}],\"typeParams\":[],\"fields\":[{\"name\":\"port\",\"line\":5,\"type\":\"I64\",\"resolvedType\":\"I64\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":5,\"args\":[{\"name\":\"defaultVal\",\"value\":\"\"}]}]},{\"name\":\"jobs\",\"line\":6,\"type\":\"I64\",\"resolvedType\":\"I64\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":6,\"args\":[{\"name\":\"defaultVal\",\"value\":\" 42\"}]}]},{\"name\":\"scale\",\"line\":7,\"type\":\"F64\",\"resolvedType\":\"F64\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":7,\"args\":[{\"name\":\"defaultVal\",\"value\":\"1.5 \"}]}]}]}],\"enums\":[],\"functions\":[]}"
+	let out = GenerateFromJson(snap)
+	t.Assert(!out.files.Has("cli.gen.lin"))
+	t.Assert(out.diagnostics.Len() >= 3)
+	for d in out.diagnostics {
+		t.Assert(d.severity == .Error)
+		t.Assert(d.message.Contains("invalid defaultVal"))
+	}
 }
 
 @Test
@@ -165,7 +208,11 @@ fun TestValidationDiagnostics(t: ^testing.Test) {
 	// 1. Invalid snapshot JSON
 	let badJson = GenerateFromJson("")
 	t.Assert(badJson.diagnostics.Len() > 0)
-	t.Assert(badJson.diagnostics[0].severity == "error")
+	match badJson.diagnostics[0].severity {
+		.Error => {}
+		.Warning => t.Fail("empty snapshot diagnostic must be an error")
+	}
+	t.Assert(badJson.diagnostics[0].severity == .Error)
 
 	// 2. Duplicate flags, reserved flags, bad short flag, bad defaultVal, bad subcommand, bad arg order
 	let invalidSnap = "{\"schemaVersion\":1,\"experimental\":true,\"projectDir\":\"bad\",\"modules\":[],\"structs\":[{\"name\":\"BadCli\",\"modAlias\":\"\",\"file\":\"src/bad.lin\",\"line\":5,\"vis\":\"pub\",\"attrs\":[{\"name\":\"Cli\",\"modAlias\":\"\",\"line\":5,\"args\":[{\"name\":\"name\",\"value\":\"bad\"},{\"name\":\"version\",\"value\":\"0.1.0\"}]}],\"typeParams\":[],\"fields\":[{\"name\":\"a\",\"line\":7,\"type\":\"Bool\",\"resolvedType\":\"Bool\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":7,\"args\":[{\"name\":\"long\",\"value\":\"help\"}]}]},{\"name\":\"b\",\"line\":8,\"type\":\"Bool\",\"resolvedType\":\"Bool\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":8,\"args\":[{\"name\":\"short\",\"value\":\"h\"}]}]},{\"name\":\"c\",\"line\":9,\"type\":\"Bool\",\"resolvedType\":\"Bool\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":9,\"args\":[{\"name\":\"short\",\"value\":\"ab\"}]}]},{\"name\":\"d\",\"line\":10,\"type\":\"I64\",\"resolvedType\":\"I64\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":10,\"args\":[{\"name\":\"defaultVal\",\"value\":\"notanint\"}]}]},{\"name\":\"e1\",\"line\":11,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":11,\"args\":[{\"name\":\"long\",\"value\":\"dup\"},{\"name\":\"short\",\"value\":\"x\"}]}]},{\"name\":\"e2\",\"line\":12,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":12,\"args\":[{\"name\":\"long\",\"value\":\"dup\"}]}]},{\"name\":\"e3\",\"line\":13,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":13,\"args\":[{\"name\":\"short\",\"value\":\"x\"}]}]},{\"name\":\"conflict\",\"line\":14,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":14,\"args\":[]},{\"name\":\"Arg\",\"modAlias\":\"\",\"line\":14,\"args\":[]}]},{\"name\":\"optArg\",\"line\":15,\"type\":\"?String\",\"resolvedType\":\"?String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Arg\",\"modAlias\":\"\",\"line\":15,\"args\":[]}]},{\"name\":\"reqAfterOpt\",\"line\":16,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Arg\",\"modAlias\":\"\",\"line\":16,\"args\":[]}]},{\"name\":\"badSub\",\"line\":17,\"type\":\"?UnknownCmd\",\"resolvedType\":\"?UnknownCmd\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Subcommand\",\"modAlias\":\"\",\"line\":17,\"args\":[]}]}]},{\"name\":\"GenCli\",\"modAlias\":\"\",\"file\":\"src/bad.lin\",\"line\":30,\"vis\":\"pub\",\"attrs\":[{\"name\":\"Cli\",\"modAlias\":\"\",\"line\":30,\"args\":[]}],\"typeParams\":[\"T\"],\"fields\":[]}],\"enums\":[],\"functions\":[]}"
@@ -194,12 +241,15 @@ fun TestValidationDiagnostics(t: ^testing.Test) {
 fun TestEscapeLinStringDollarInjection(t: ^testing.Test) {
 	// `${expr}` inside a generated Lin string literal would trigger interpolation unless `$` is escaped.
 	let dollar = "$"
+	t.Equal(EscapeLinString(""), "")
+	t.Equal(EscapeLinString("plain text 123"), "plain text 123")
 	t.Equal(EscapeLinString("\${HOME}"), "\\" + dollar + "{HOME}")
 	t.Equal(EscapeLinString("\${expr}"), "\\" + dollar + "{expr}")
 	t.Equal(EscapeLinString(dollar), "\\" + dollar)
 	t.Equal(EscapeLinString("a\\b\"c\nd\te\r"), "a\\\\b\\\"c\\nd\\te\\r")
+	t.Equal(EscapeLinString("a\${x}b\ny"), "a\\" + dollar + "{x}b\\ny")
 
-	let snapshot = "{\"schemaVersion\":1,\"experimental\":true,\"projectDir\":\"esc\",\"modules\":[],\"structs\":[{\"name\":\"EscCli\",\"modAlias\":\"\",\"file\":\"src/esc.lin\",\"line\":3,\"vis\":\"pub\",\"attrs\":[{\"name\":\"Cli\",\"modAlias\":\"cli_gen\",\"line\":3,\"args\":[{\"name\":\"name\",\"value\":\"esc\"},{\"name\":\"about\",\"value\":\"Inject \${HOME} and \${expr}\"}]}],\"typeParams\":[],\"fields\":[{\"name\":\"token\",\"line\":5,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":5,\"args\":[{\"name\":\"long\",\"value\":\"token\"},{\"name\":\"defaultVal\",\"value\":\"\${HOME}\"},{\"name\":\"help\",\"value\":\"Uses \${expr} and $\"}]}]}],\"enums\":[],\"functions\":[]}"
+	let snapshot = "{\"schemaVersion\":1,\"experimental\":true,\"projectDir\":\"esc\",\"modules\":[],\"structs\":[{\"name\":\"EscCli\",\"modAlias\":\"\",\"file\":\"src/esc.lin\",\"line\":3,\"vis\":\"pub\",\"attrs\":[{\"name\":\"Cli\",\"modAlias\":\"cli_gen\",\"line\":3,\"args\":[{\"name\":\"name\",\"value\":\"esc\"},{\"name\":\"about\",\"value\":\"Inject \${HOME} and \${expr}\"}]}],\"typeParams\":[],\"fields\":[{\"name\":\"token\",\"line\":5,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"cli_gen\",\"line\":5,\"args\":[{\"name\":\"long\",\"value\":\"token\"},{\"name\":\"defaultVal\",\"value\":\"\${HOME}\"},{\"name\":\"help\",\"value\":\"Uses \${expr} and $\"}]}]}]}],\"enums\":[],\"functions\":[]}"
 	let out = GenerateFromJson(snapshot)
 	t.Equal(out.diagnostics.Len(), 0)
 	t.Assert(out.files.Has("cli.gen.lin"))
