@@ -84,10 +84,9 @@ fun TestGenerateFromJsonAndHelpFormatting(t: ^testing.Test) {
 	t.Assert(code.Contains("CliGen_ParseBool"))
 
 	let snap = match gen.ParseSnapshot(MakeDemoSnapshotJson()) {
-
 		.Ok(s) => s
 		.Err(e) => {
-			t.Fail("ParseSnapshot failed: " + e)
+			t.Fail("ParseSnapshot failed: " + e.ToString())
 			return
 		}
 	}
@@ -121,7 +120,14 @@ fun TestEmitToFileAndStaleCleanup(t: ^testing.Test) {
 	let outDir = ".lin/tmp/cli_gen_unit_emit"
 	let diagPath = ".lin/tmp/cli_gen_unit_diag.txt"
 	let out = GenerateFromJson(MakeDemoSnapshotJson())
-	t.Equal(out.EmitTo(outDir, diagPath), 0)
+	let emitCode = match out.EmitTo(outDir, diagPath) {
+		.Ok(st) => st.ExitCode()
+		.Err(e) => {
+			t.Fail("EmitTo failed: " + e.ToString())
+			1
+		}
+	}
+	t.Equal(emitCode, 0)
 	t.Assert(fs.Exists(outDir + "/cli.gen.lin"))
 	let written = fs.ReadText(outDir + "/cli.gen.lin").Ok() ?? ""
 	t.Assert(written.Contains("def DemoCli {"))
@@ -136,7 +142,7 @@ fun TestValidationDiagnostics(t: ^testing.Test) {
 	// 1. Invalid snapshot JSON
 	let badJson = GenerateFromJson("")
 	t.Assert(badJson.diagnostics.Len() > 0)
-	t.Assert(badJson.diagnostics[0].severity == "error")
+	t.Assert(badJson.diagnostics[0].severity == .Error)
 
 	// 2. Duplicate flags, reserved flags, bad short flag, bad defaultVal, bad subcommand, bad arg order
 	let invalidSnap = "{\"schemaVersion\":1,\"experimental\":true,\"projectDir\":\"bad\",\"modules\":[],\"structs\":[{\"name\":\"BadCli\",\"modAlias\":\"\",\"file\":\"src/bad.lin\",\"line\":5,\"vis\":\"pub\",\"attrs\":[{\"name\":\"Cli\",\"modAlias\":\"\",\"line\":5,\"args\":[{\"name\":\"name\",\"value\":\"bad\"},{\"name\":\"version\",\"value\":\"0.1.0\"}]}],\"typeParams\":[],\"fields\":[{\"name\":\"a\",\"line\":7,\"type\":\"Bool\",\"resolvedType\":\"Bool\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":7,\"args\":[{\"name\":\"long\",\"value\":\"help\"}]}]},{\"name\":\"b\",\"line\":8,\"type\":\"Bool\",\"resolvedType\":\"Bool\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":8,\"args\":[{\"name\":\"short\",\"value\":\"h\"}]}]},{\"name\":\"c\",\"line\":9,\"type\":\"Bool\",\"resolvedType\":\"Bool\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":9,\"args\":[{\"name\":\"short\",\"value\":\"ab\"}]}]},{\"name\":\"d\",\"line\":10,\"type\":\"I64\",\"resolvedType\":\"I64\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":10,\"args\":[{\"name\":\"defaultVal\",\"value\":\"notanint\"}]}]},{\"name\":\"e1\",\"line\":11,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":11,\"args\":[{\"name\":\"long\",\"value\":\"dup\"},{\"name\":\"short\",\"value\":\"x\"}]}]},{\"name\":\"e2\",\"line\":12,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":12,\"args\":[{\"name\":\"long\",\"value\":\"dup\"}]}]},{\"name\":\"e3\",\"line\":13,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":13,\"args\":[{\"name\":\"short\",\"value\":\"x\"}]}]},{\"name\":\"conflict\",\"line\":14,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Flag\",\"modAlias\":\"\",\"line\":14,\"args\":[]},{\"name\":\"Arg\",\"modAlias\":\"\",\"line\":14,\"args\":[]}]},{\"name\":\"optArg\",\"line\":15,\"type\":\"?String\",\"resolvedType\":\"?String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Arg\",\"modAlias\":\"\",\"line\":15,\"args\":[]}]},{\"name\":\"reqAfterOpt\",\"line\":16,\"type\":\"String\",\"resolvedType\":\"String\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Arg\",\"modAlias\":\"\",\"line\":16,\"args\":[]}]},{\"name\":\"badSub\",\"line\":17,\"type\":\"?UnknownCmd\",\"resolvedType\":\"?UnknownCmd\",\"vis\":\"pub\",\"isLet\":false,\"attrs\":[{\"name\":\"Subcommand\",\"modAlias\":\"\",\"line\":17,\"args\":[]}]}]},{\"name\":\"GenCli\",\"modAlias\":\"\",\"file\":\"src/bad.lin\",\"line\":30,\"vis\":\"pub\",\"attrs\":[{\"name\":\"Cli\",\"modAlias\":\"\",\"line\":30,\"args\":[]}],\"typeParams\":[\"T\"],\"fields\":[]}],\"enums\":[],\"functions\":[]}"

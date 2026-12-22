@@ -3,24 +3,27 @@
 import std.testing
 import std.fs
 import std.os
+import std.process
 import std.strings
+
+fun RunProc(program: String, args: List[String]) -> I64 {
+	var cmd = process.Command.New(program)
+	for a in args {
+		cmd.Arg(a)
+	}
+	match cmd.Output() {
+		.Ok(o) => o.status
+		.Err(_) => -1
+	}
+}
 
 fun FindLinBinary() -> String {
 	let home = os.Env("LIN_HOME")
 	if home != "" {
-		let cand = if os.HostOS() == "windows" { home + "\\bin\\lin.exe" } else { home + "/bin/lin" }
+		let cand = if BuildTarget.OS == .Windows { home + "\\bin\\lin.exe" } else { home + "/bin/lin" }
 		if fs.Exists(cand) { return cand }
 	}
 	"lin"
-}
-
-fun QuoteShellArg(s: String) -> String {
-	if os.HostOS() == "windows" {
-		let norm = s.Replace("/", "\\")
-		if norm.Contains(" ") { return "\"" + norm + "\"" }
-		return norm
-	}
-	"'" + s.Replace("'", "'\\''") + "'"
 }
 
 fun FindCliGenPkgDir() -> String {
@@ -36,7 +39,7 @@ fun FindCliGenPkgDir() -> String {
 @Test
 fun TestEndToEndSemGeneratorCompileAndRun(t: ^testing.Test) {
 	let linBin = FindLinBinary()
-	let verCheck = if os.HostOS() == "windows" { os.RunCmd(QuoteShellArg(linBin) + " version >nul 2>&1") } else { os.RunCmd(QuoteShellArg(linBin) + " version >/dev/null 2>&1") }
+	let verCheck = RunProc(linBin, ["version"])
 	if verCheck != 0 {
 		// Skip subprocess compiler invocation only if `lin` is not on PATH / LIN_HOME.
 		return
@@ -255,22 +258,20 @@ fun TestEndToEndSemGeneratorCompileAndRun(t: ^testing.Test) {
 	// Remove stale stamp to force fresh generation
 	_ = fs.Remove(projDir + "/.lin/gen/cli-gen/.lin_gen_stamp")
 
-	let outExe = projDir + "/e2e_demo_bin" + if os.HostOS() == "windows" { ".exe" } else { "" }
-	let checkCmd = QuoteShellArg(linBin) + " check --deny-warnings " + QuoteShellArg(projDir)
-	t.Equal(os.RunCmd(checkCmd), 0, "lin check --deny-warnings on generated CLI project must pass with zero warnings")
+	let outExe = projDir + "/e2e_demo_bin" + (if BuildTarget.OS == .Windows { ".exe" } else { "" })
+	t.Equal(RunProc(linBin, ["check", "--deny-warnings", projDir]), 0, "lin check --deny-warnings on generated CLI project must pass with zero warnings")
 
-	let buildCmd = QuoteShellArg(linBin) + " build " + QuoteShellArg(projDir) + " -o " + QuoteShellArg(outExe)
-	let buildRc = os.RunCmd(buildCmd)
+	let buildRc = RunProc(linBin, ["build", projDir, "-o", outExe])
 	t.Equal(buildRc, 0, "lin build with cli-gen sem generator must succeed")
 
-	let runRc = os.RunCmd(QuoteShellArg(outExe))
+	let runRc = RunProc(outExe, [])
 	t.Equal(runRc, 0, "compiled e2e CLI binary must pass all runtime assertions")
 }
 
 @Test
 fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 	let linBin = FindLinBinary()
-	let verCheck = if os.HostOS() == "windows" { os.RunCmd(QuoteShellArg(linBin) + " version >nul 2>&1") } else { os.RunCmd(QuoteShellArg(linBin) + " version >/dev/null 2>&1") }
+	let verCheck = RunProc(linBin, ["version"])
 	if verCheck != 0 { return }
 
 	let projDir = ".lin/tmp/cli_gen_e2e_pos"
@@ -385,12 +386,10 @@ fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 	})
 	_ = fs.Remove(projDir + "/.lin/gen/cli-gen/.lin_gen_stamp")
 
-	let outExe = projDir + "/e2e_pos_bin" + if os.HostOS() == "windows" { ".exe" } else { "" }
-	let checkCmd = QuoteShellArg(linBin) + " check --deny-warnings " + QuoteShellArg(projDir)
-	t.Equal(os.RunCmd(checkCmd), 0, "lin check --deny-warnings on positional CLI project must pass")
+	let outExe = projDir + "/e2e_pos_bin" + (if BuildTarget.OS == .Windows { ".exe" } else { "" })
+	t.Equal(RunProc(linBin, ["check", "--deny-warnings", projDir]), 0, "lin check --deny-warnings on positional CLI project must pass")
 
-	let buildCmd = QuoteShellArg(linBin) + " build " + QuoteShellArg(projDir) + " -o " + QuoteShellArg(outExe)
-	t.Equal(os.RunCmd(buildCmd), 0, "lin build on positional CLI project must succeed")
+	t.Equal(RunProc(linBin, ["build", projDir, "-o", outExe]), 0, "lin build on positional CLI project must succeed")
 
-	t.Equal(os.RunCmd(QuoteShellArg(outExe)), 0, "compiled positional CLI binary must pass all assertions")
+	t.Equal(RunProc(outExe, []), 0, "compiled positional CLI binary must pass all assertions")
 }

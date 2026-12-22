@@ -294,7 +294,7 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 		match st.GetAttr("Cli") {
 			.Some(a) => {
 				cliStructs.Add(st.name)
-				cliAbout.Set(st.name, a.Arg("about", 1))
+				cliAbout.Set(st.name, a.Arg("about", 1) ?? "")
 			}
 			.None => {}
 		}
@@ -309,7 +309,7 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 		}
 		if st.typeParams.Len() > 0 {
 			diags.Push(gen.GenDiagnostic{
-				severity: "error"
+				severity: .Error
 				file: st.file
 				line: st.line
 				message: "@Cli struct `" + st.name + "` cannot have generic type parameters"
@@ -317,10 +317,10 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 			continue
 		}
 
-		let rawAppName = cliAttr.Arg("name", 0)
+		let rawAppName = cliAttr.Arg("name", 0) ?? ""
 		let appName = if rawAppName != "" { rawAppName } else { ToKebabCase(st.name) }
-		let about = cliAttr.Arg("about", 1)
-		let version = cliAttr.Arg("version", 2)
+		let about = cliAttr.Arg("about", 1) ?? ""
+		let version = cliAttr.Arg("version", 2) ?? ""
 
 		let flags: List[CliFlagSpec] = []
 		let args: List[CliArgSpec] = []
@@ -350,7 +350,7 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 			}
 			if roleCount > 1 {
 				diags.Push(gen.GenDiagnostic{
-					severity: "error"
+					severity: .Error
 					file: st.file
 					line: fldLine
 					message: "field `" + fld.name + "` on `" + st.name + "` can only carry one of @Flag, @Arg, or @Subcommand"
@@ -367,7 +367,7 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 					.Some(v) => v
 					.None => {
 						diags.Push(gen.GenDiagnostic{
-							severity: "error"
+							severity: .Error
 							file: st.file
 							line: fldLine
 							message: "unsupported @Flag type `" + fld.typ + "` on field `" + fld.name + "`"
@@ -375,11 +375,11 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 						continue
 					}
 				}
-				let rawLong = a.Arg("long", 0)
+				let rawLong = a.Arg("long", 0) ?? ""
 				let longName = if rawLong != "" { rawLong } else { ToKebabCase(fld.name) }
 				if longName == "help" {
 					diags.Push(gen.GenDiagnostic{
-						severity: "error"
+						severity: .Error
 						file: st.file
 						line: fldLine
 						message: "flag `--help` is reserved by cli-gen"
@@ -388,7 +388,7 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 				}
 				if version != "" && longName == "version" {
 					diags.Push(gen.GenDiagnostic{
-						severity: "error"
+						severity: .Error
 						file: st.file
 						line: fldLine
 						message: "flag `--version` is reserved when @Cli(version: ...) is set"
@@ -397,7 +397,7 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 				}
 				if seenLong.Has(longName) {
 					diags.Push(gen.GenDiagnostic{
-						severity: "error"
+						severity: .Error
 						file: st.file
 						line: fldLine
 						message: "duplicate long flag `--" + longName + "` on `" + st.name + "`"
@@ -406,11 +406,11 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 				}
 				seenLong.Add(longName)
 
-				let shortName = a.Arg("short", 1)
+				let shortName = a.Arg("short", 1) ?? ""
 				if shortName != "" {
 					if shortName.Len() != 1 || !IsAsciiAlphaNum(shortName.ByteAt(0)) {
 						diags.Push(gen.GenDiagnostic{
-							severity: "error"
+							severity: .Error
 							file: st.file
 							line: fldLine
 							message: "short flag `" + shortName + "` on field `" + fld.name + "` must be a single ASCII letter or digit"
@@ -419,7 +419,7 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 					}
 					if shortName == "h" {
 						diags.Push(gen.GenDiagnostic{
-							severity: "error"
+							severity: .Error
 							file: st.file
 							line: fldLine
 							message: "short flag `-h` is reserved for help"
@@ -428,7 +428,7 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 					}
 					if version != "" && shortName == "V" {
 						diags.Push(gen.GenDiagnostic{
-							severity: "error"
+							severity: .Error
 							file: st.file
 							line: fldLine
 							message: "short flag `-V` is reserved for version"
@@ -437,7 +437,7 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 					}
 					if seenShort.Has(shortName) {
 						diags.Push(gen.GenDiagnostic{
-							severity: "error"
+							severity: .Error
 							file: st.file
 							line: fldLine
 							message: "duplicate short flag `-" + shortName + "` on `" + st.name + "`"
@@ -448,10 +448,10 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 				}
 
 				let hasDefault = AttrHasNamedArg(a, "defaultVal")
-				let defaultVal = a.Arg("defaultVal", -1)
+				let defaultVal = a.Arg("defaultVal", -1) ?? ""
 				if hasDefault && !ValidateDefaultValue(vt, defaultVal) {
 					diags.Push(gen.GenDiagnostic{
-						severity: "error"
+						severity: .Error
 						file: st.file
 						line: fldLine
 						message: "invalid defaultVal `" + defaultVal + "` for @Flag field `" + fld.name + "` of type `" + fld.typ + "`"
@@ -459,9 +459,9 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 					continue
 				}
 
-				let required = a.Arg("required", -1) == "true"
-				let help = a.Arg("help", -1)
-				let valueName = a.Arg("valueName", -1)
+				let required = a.Arg("required", -1) ?? "" == "true"
+				let help = a.Arg("help", -1) ?? ""
+				let valueName = a.Arg("valueName", -1) ?? ""
 
 				flags.Push(CliFlagSpec{
 					fieldName: fld.name
@@ -484,7 +484,7 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 					.Some(v) => v
 					.None => {
 						diags.Push(gen.GenDiagnostic{
-							severity: "error"
+							severity: .Error
 							file: st.file
 							line: fldLine
 							message: "unsupported @Arg type `" + fld.typ + "` on field `" + fld.name + "`"
@@ -494,7 +494,7 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 				}
 				if sawVariadicArg {
 					diags.Push(gen.GenDiagnostic{
-						severity: "error"
+						severity: .Error
 						file: st.file
 						line: fldLine
 						message: "variadic positional @Arg must be the last positional argument on `" + st.name + "`"
@@ -503,10 +503,10 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 				}
 				let isVariadic = IsListType(vt)
 				let hasDefault = AttrHasNamedArg(a, "defaultVal")
-				let defaultVal = a.Arg("defaultVal", -1)
+				let defaultVal = a.Arg("defaultVal", -1) ?? ""
 				if hasDefault && !ValidateDefaultValue(vt, defaultVal) {
 					diags.Push(gen.GenDiagnostic{
-						severity: "error"
+						severity: .Error
 						file: st.file
 						line: fldLine
 						message: "invalid defaultVal `" + defaultVal + "` for @Arg field `" + fld.name + "` of type `" + fld.typ + "`"
@@ -515,14 +515,14 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 				}
 
 				let explicitReq = AttrHasNamedArg(a, "required")
-				let reqVal = a.Arg("required", -1)
+				let reqVal = a.Arg("required", -1) ?? ""
 				var isReq = if explicitReq { reqVal == "true" } else { !IsOptionalType(vt) && !isVariadic && !hasDefault }
 				if IsOptionalType(vt) {
 					isReq = false
 				}
 				if isReq && sawOptionalArg {
 					diags.Push(gen.GenDiagnostic{
-						severity: "error"
+						severity: .Error
 						file: st.file
 						line: fldLine
 						message: "required positional @Arg `" + fld.name + "` cannot follow an optional positional argument"
@@ -536,9 +536,9 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 					sawVariadicArg = true
 				}
 
-				let rawDisp = a.Arg("name", 0)
+				let rawDisp = a.Arg("name", 0) ?? ""
 				let displayName = if rawDisp != "" { rawDisp } else { ToUpperSnake(fld.name) }
-				let help = a.Arg("help", -1)
+				let help = a.Arg("help", -1) ?? ""
 
 				args.Push(CliArgSpec{
 					fieldName: fld.name
@@ -560,18 +560,18 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 				let target = if targetFromRes != "" && cliStructs.Has(targetFromRes) { targetFromRes } else { ExtractOptionalInner(fld.typ) }
 				if target == "" || !cliStructs.Has(target) {
 					diags.Push(gen.GenDiagnostic{
-						severity: "error"
+						severity: .Error
 						file: st.file
 						line: fldLine
 						message: "@Subcommand field `" + fld.name + "` must have type `?SubStruct` where `SubStruct` is annotated with @Cli"
 					})
 					continue
 				}
-				let rawCmd = a.Arg("name", 0)
+				let rawCmd = a.Arg("name", 0) ?? ""
 				let cmdName = if rawCmd != "" { rawCmd } else { ToKebabCase(fld.name) }
 				if cmdName == "help" {
 					diags.Push(gen.GenDiagnostic{
-						severity: "error"
+						severity: .Error
 						file: st.file
 						line: fldLine
 						message: "subcommand name `help` is reserved by cli-gen"
@@ -580,7 +580,7 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 				}
 				if seenSub.Has(cmdName) {
 					diags.Push(gen.GenDiagnostic{
-						severity: "error"
+						severity: .Error
 						file: st.file
 						line: fldLine
 						message: "duplicate subcommand `" + cmdName + "` on `" + st.name + "`"
@@ -589,7 +589,7 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 				}
 				seenSub.Add(cmdName)
 
-				let rawAbout = a.Arg("about", 1)
+				let rawAbout = a.Arg("about", 1) ?? ""
 				let subAbout = if rawAbout != "" { rawAbout } else { cliAbout.GetOr(target, "") }
 				subcommands.Push(CliSubcmdSpec{
 					fieldName: fld.name
@@ -603,7 +603,7 @@ pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
 					.Some(vt) => extraFields.Push(CliExtraFieldSpec{ fieldName: fld.name; valueType: vt })
 					.None => {
 						diags.Push(gen.GenDiagnostic{
-							severity: "error"
+							severity: .Error
 							file: st.file
 							line: fldLine
 							message: "unannotated field `" + fld.name + "` of type `" + fld.typ + "` on @Cli struct `" + st.name + "` cannot be default-initialized"

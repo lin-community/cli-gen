@@ -889,7 +889,7 @@ pub fun GenerateFromSnapshot(snap: gen.Snapshot) -> gen.GenOutput {
 	let extracted = ExtractCommands(snap)
 	var hasErr = false
 	for d in extracted.diagnostics {
-		if d.severity == "error" {
+		if d.severity == .Error {
 			hasErr = true
 			out.Error(d.file, d.line, d.message)
 		} else {
@@ -908,7 +908,7 @@ pub fun GenerateFromJson(snapshotJson: String) -> gen.GenOutput {
 	let snap = match gen.ParseSnapshot(snapshotJson) {
 		.Ok(s) => s
 		.Err(e) => {
-			out.Error("lin.toml", 1, "cli-gen: " + e)
+			out.Error("lin.toml", 1, "cli-gen: " + e.ToString())
 			return out
 		}
 	}
@@ -917,7 +917,14 @@ pub fun GenerateFromJson(snapshotJson: String) -> gen.GenOutput {
 
 /// Standard `[[generators]]` (`phase = "sem"`) entry point reading `LIN_GEN_*` environment variables.
 pub fun RunGenerator() -> I64 {
-	let inp = gen.ReadInput()
+	let inp = match gen.ReadInput() {
+		.Ok(i) => i
+		.Err(e) => {
+			var errOut = gen.GenOutput.New()
+			errOut.Error("lin.toml", 1, "cli-gen: " + e.ToString())
+			return errOut.Emit()
+		}
+	}
 	let out = GenerateFromJson(inp.snapshotJson)
 	out.Emit()
 }
