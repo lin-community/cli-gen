@@ -24,7 +24,7 @@ Pure-Lin `std.gen` source code generator that generates strongly typed CLI argum
 
 ```toml
 [dependencies]
-cli_gen = { pkg = "lin-community/cli-gen", version = "0.1.1" }
+cli_gen = { pkg = "lin-community/cli-gen", version = "0.1.2" }
 
 [[generators]]
 name = "cli-gen"
