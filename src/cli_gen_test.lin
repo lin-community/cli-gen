@@ -151,7 +151,14 @@ fun TestEmitToFileAndStaleCleanup(t: ^testing.Test) {
 	let outDir = tmpDir + "/gen_out"
 	let diagPath = tmpDir + "/diag.txt"
 	let out = GenerateFromJson(MakeDemoSnapshotJson())
-	t.Equal(out.EmitTo(outDir, diagPath), 0)
+	let emitCode = match out.EmitTo(outDir, diagPath) {
+		.Ok(st) => st.ExitCode()
+		.Err(e) => {
+			t.Fail("EmitTo failed: " + e.ToString())
+			1
+		}
+	}
+	t.Equal(emitCode, 0)
 	t.Assert(fs.Exists(outDir + "/cli.gen.lin"))
 	let written = t.AssertOk(fs.ReadText(outDir + "/cli.gen.lin"))
 	t.Assert(written.Contains("def DemoCli {"))
