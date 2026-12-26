@@ -6,46 +6,58 @@ import std.os
 import std.process
 import std.strings
 
-fun RunProc(program: String, args: List[String]) -> I64 {
+fun FindLinBinary() -> String {
+	let home = os.Env("LIN_HOME")
+	if home != "" {
+		if os.HostOs() == "windows" {
+			for cand in [home + "\\bin\\lin.exe", home + "\\.lin\\bin\\lin.exe"] {
+				if fs.Exists(cand) { return cand }
+			}
+		} else {
+			for cand in [home + "/bin/lin", home + "/.lin/bin/lin"] {
+				if fs.Exists(cand) { return cand }
+			}
+		}
+	}
+	"lin"
+}
+
+fun HasLinBinary(linBin: String) -> Bool {
+	var cmd = process.Command.New(linBin)
+	cmd.Arg("version")
+	match cmd.Output() {
+		.Ok(out) => out.status == 0
+		.Err(_) => false
+	}
+}
+
+fun RunProgram(program: String, args: List[String]) -> I64 {
 	var cmd = process.Command.New(program)
 	for a in args {
 		cmd.Arg(a)
 	}
 	match cmd.Output() {
-		.Ok(o) => o.status
+		.Ok(out) => out.status
 		.Err(_) => -1
 	}
 }
 
-fun FindLinBinary() -> String {
-	let home = os.Env("LIN_HOME")
-	if home != "" {
-		let cand = if BuildTarget.OS == .Windows { home + "\\bin\\lin.exe" } else { home + "/bin/lin" }
-		if fs.Exists(cand) { return cand }
-	}
-	"lin"
-}
-
-fun FindCliGenPkgDir() -> String {
-	let cwd = (os.Cwd().Ok() ?? ".").Replace("\\", "/")
-	let toml = fs.ReadText(cwd + "/lin.toml").Ok() ?? ""
-	if toml.Contains("name = \"cli-gen\"") { return cwd }
-	if fs.Exists("D:/Lin/projects/cli-gen/lin.toml") {
-		return "D:/Lin/projects/cli-gen"
-	}
+fun FindCliGenPkgDir(t: ^testing.Test) -> String {
+	let cwd = t.AssertOk(os.Cwd()).Replace("\\", "/")
+	let toml = t.AssertOk(fs.ReadText(cwd + "/lin.toml"))
+	t.Assert(toml.Contains("name = \"cli-gen\""), "e2e must run from the cli-gen repository root")
 	cwd
 }
 
 @Test
 fun TestEndToEndSemGeneratorCompileAndRun(t: ^testing.Test) {
 	let linBin = FindLinBinary()
-	let verCheck = RunProc(linBin, ["version"])
-	if verCheck != 0 {
+	if !HasLinBinary(linBin) {
 		// Skip subprocess compiler invocation only if `lin` is not on PATH / LIN_HOME.
 		return
 	}
 
-	let projDir = ".lin/tmp/cli_gen_e2e_proj"
+	let projDir = t.TempDir() + "/e2e_proj"
 	let genDir = projDir + "/tools/cligen"
 	let srcDir = projDir + "/src"
 	let depSrcDir = projDir + "/deps/cli_gen/src"
@@ -53,14 +65,14 @@ fun TestEndToEndSemGeneratorCompileAndRun(t: ^testing.Test) {
 	_ = fs.EnsureDir(srcDir)
 	_ = fs.EnsureDir(depSrcDir)
 
-	let pkgAbs = FindCliGenPkgDir()
+	let pkgAbs = FindCliGenPkgDir(t)
 	let depToml = "[package]\nname = \"cli_gen\"\nversion = \"0.1.0\"\nentry = \"src\"\n"
 	t.Assert(match fs.WriteText(projDir + "/deps/cli_gen/lin.toml", depToml) {
 		.Ok(_) => true
 		.Err(_) => false
 	})
 	for f in ["attrs.lin", "model.lin", "codegen.lin"] {
-		let content = fs.ReadText(pkgAbs + "/src/" + f).Ok() ?? ""
+		let content = t.AssertOk(fs.ReadText(pkgAbs + "/src/" + f))
 		t.Assert(content.Len() > 0, "must read cli-gen source file: " + f)
 		t.Assert(match fs.WriteText(depSrcDir + "/" + f, content) {
 			.Ok(_) => true
@@ -247,6 +259,137 @@ fun TestEndToEndSemGeneratorCompileAndRun(t: ^testing.Test) {
 				.Err(_) => return 32
 			}
 
+			// 8. Integer overflow / range / malicious float exponent checks
+			match BuildCmd.TryParse(["-j", "9223372036854775807"]) {
+				.Parsed(b) => {
+					if b.jobs != 9223372036854775807 { return 33 }
+				}
+				_ => return 34
+			}
+			match BuildCmd.TryParse(["-j", "-9223372036854775808"]) {
+				.Parsed(b) => {
+					if b.jobs != -9223372036854775807 - 1 { return 35 }
+				}
+				_ => return 36
+			}
+			match BuildCmd.TryParse(["-j", "9223372036854775808"]) {
+				.Error(e) => {
+					if !e.Contains("out of range") { return 37 }
+				}
+				_ => return 38
+			}
+			match DemoCli.TryParse(["serve", "-p", "2147483648"]) {
+				.Error(e) => {
+					if !e.Contains("I32 range") { return 39 }
+				}
+				_ => return 40
+			}
+			match DemoCli.TryParse(["serve", "-p", "-2147483649"]) {
+				.Error(e) => {
+					if !e.Contains("I32 range") { return 41 }
+				}
+				_ => return 42
+			}
+			match DemoCli.TryParse(["serve", "-p", "8080", "--max-conns", "18446744073709551615"]) {
+				.Parsed(cli) => {
+					match cli.serve {
+						.Some(sv) => {
+							if sv.maxConns != 18446744073709551615 { return 43 }
+						}
+						.None => return 44
+					}
+				}
+				_ => return 45
+			}
+			match DemoCli.TryParse(["serve", "-p", "8080", "--max-conns", "18446744073709551616"]) {
+				.Error(e) => {
+					if !e.Contains("out of range") { return 46 }
+				}
+				_ => return 47
+			}
+			match DemoCli.TryParse(["serve", "-p", "8080", "--timeout", "1e999999999"]) {
+				.Error(e) => {
+					if !e.Contains("float out of range") { return 48 }
+				}
+				_ => return 49
+			}
+			match BuildCmd.TryParse(["-j", "9999999999999999999"]) {
+				.Error(e) => {
+					if !e.Contains("out of range") { return 50 }
+				}
+				_ => return 51
+			}
+			match DemoCli.TryParse(["serve", "-p", "-2147483648"]) {
+				.Parsed(cli) => {
+					match cli.serve {
+						.Some(sv) => {
+							if sv.port != -2147483647 - 1 { return 52 }
+						}
+						.None => return 53
+					}
+				}
+				_ => return 54
+			}
+			match DemoCli.TryParse(["serve", "-p", "2147483647"]) {
+				.Parsed(cli) => {
+					match cli.serve {
+						.Some(sv) => {
+							if sv.port != 2147483647 { return 55 }
+						}
+						.None => return 56
+					}
+				}
+				_ => return 57
+			}
+			match DemoCli.TryParse(["serve", "-p", "8080", "--timeout", "1e-999999999"]) {
+				.Parsed(cli) => {
+					match cli.serve {
+						.Some(sv) => {
+							match sv.timeout {
+								.Some(tv) => {
+									if tv != 0.0 { return 58 }
+								}
+								.None => return 59
+							}
+						}
+						.None => return 60
+					}
+				}
+				_ => return 61
+			}
+
+			// Strict numeric parsing rejects whitespace-padded values (no implicit Trim).
+			match DemoCli.TryParse(["serve", "-p", " 8080"]) {
+				.Error(e) => {
+					if !e.Contains("invalid integer") { return 62 }
+				}
+				_ => return 63
+			}
+			match DemoCli.TryParse(["serve", "-p", "8080 "]) {
+				.Error(e) => {
+					if !e.Contains("invalid integer") { return 64 }
+				}
+				_ => return 65
+			}
+			match BuildCmd.TryParse(["-j", " 4"]) {
+				.Error(e) => {
+					if !e.Contains("invalid integer") { return 66 }
+				}
+				_ => return 67
+			}
+			match DemoCli.TryParse(["serve", "-p", "8080", "--timeout", " 1.5"]) {
+				.Error(e) => {
+					if !e.Contains("invalid float") { return 68 }
+				}
+				_ => return 69
+			}
+			match DemoCli.TryParse(["serve", "-p", "8080", "--timeout=1.5x"]) {
+				.Error(e) => {
+					if !e.Contains("invalid float") { return 70 }
+				}
+				_ => return 71
+			}
+
 			0
 		}
 		"""
@@ -258,23 +401,22 @@ fun TestEndToEndSemGeneratorCompileAndRun(t: ^testing.Test) {
 	// Remove stale stamp to force fresh generation
 	_ = fs.Remove(projDir + "/.lin/gen/cli-gen/.lin_gen_stamp")
 
-	let outExe = projDir + "/e2e_demo_bin" + (if BuildTarget.OS == .Windows { ".exe" } else { "" })
-	t.Equal(RunProc(linBin, ["check", "--deny-warnings", projDir]), 0, "lin check --deny-warnings on generated CLI project must pass with zero warnings")
+	let outExe = projDir + "/e2e_demo_bin" + (if os.HostOs() == "windows" { ".exe" } else { "" })
+	t.Equal(RunProgram(linBin, ["check", "--deny-warnings", projDir]), 0, "lin check --deny-warnings on generated CLI project must pass with zero warnings")
 
-	let buildRc = RunProc(linBin, ["build", projDir, "-o", outExe])
+	let buildRc = RunProgram(linBin, ["build", projDir, "-o", outExe])
 	t.Equal(buildRc, 0, "lin build with cli-gen sem generator must succeed")
 
-	let runRc = RunProc(outExe, [])
+	let runRc = RunProgram(outExe, [])
 	t.Equal(runRc, 0, "compiled e2e CLI binary must pass all runtime assertions")
 }
 
 @Test
 fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 	let linBin = FindLinBinary()
-	let verCheck = RunProc(linBin, ["version"])
-	if verCheck != 0 { return }
+	if !HasLinBinary(linBin) { return }
 
-	let projDir = ".lin/tmp/cli_gen_e2e_pos"
+	let projDir = t.TempDir() + "/e2e_pos"
 	let genDir = projDir + "/tools/cligen"
 	let srcDir = projDir + "/src"
 	let depSrcDir = projDir + "/deps/cli_gen/src"
@@ -282,14 +424,14 @@ fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 	_ = fs.EnsureDir(srcDir)
 	_ = fs.EnsureDir(depSrcDir)
 
-	let pkgAbs = FindCliGenPkgDir()
+	let pkgAbs = FindCliGenPkgDir(t)
 	let depToml = "[package]\nname = \"cli_gen\"\nversion = \"0.1.0\"\nentry = \"src\"\n"
 	t.Assert(match fs.WriteText(projDir + "/deps/cli_gen/lin.toml", depToml) {
 		.Ok(_) => true
 		.Err(_) => false
 	})
 	for f in ["attrs.lin", "model.lin", "codegen.lin"] {
-		let content = fs.ReadText(pkgAbs + "/src/" + f).Ok() ?? ""
+		let content = t.AssertOk(fs.ReadText(pkgAbs + "/src/" + f))
 		t.Assert(match fs.WriteText(depSrcDir + "/" + f, content) {
 			.Ok(_) => true
 			.Err(_) => false
@@ -325,6 +467,27 @@ fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 			@cli_gen.Flag(short: "s", defaultVal: "1.5", help: "Scale factor")
 			pub scale: F64
 
+			@cli_gen.Flag(short: "m", defaultVal: "-9223372036854775808", help: "Minimum I64")
+			pub minI64: I64
+
+			@cli_gen.Flag(short: "M", defaultVal: "9223372036854775807", help: "Maximum I64")
+			pub maxI64: I64
+
+			@cli_gen.Flag(short: "n", defaultVal: "-2147483648", help: "Minimum I32")
+			pub minI32: I32
+
+			@cli_gen.Flag(short: "x", defaultVal: "2147483647", help: "Maximum I32")
+			pub maxI32: I32
+
+			@cli_gen.Flag(short: "u", defaultVal: "18446744073709551615", help: "Maximum U64")
+			pub maxU64: U64
+
+			@cli_gen.Flag(short: "f", defaultVal: "-1.5e-2", help: "Negative float exponent")
+			pub negExpF64: F64
+
+			@cli_gen.Flag(short: "g", defaultVal: "1e308", help: "Large float")
+			pub bigF64: F64
+
 			@cli_gen.Arg(name: "OP", help: "Operation name")
 			pub op: String
 
@@ -346,6 +509,13 @@ fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 					if c.op != "sum" || c.base != -10 { return 3 }
 					if c.nums.Len() != 2 || c.nums[0] != -5 || c.nums[1] != 20 { return 4 }
 					if c.extraZero != 0 { return 5 }
+					if c.minI64 != -9223372036854775807 - 1 { return 19 }
+					if c.maxI64 != 9223372036854775807 { return 20 }
+					if c.minI32 != -2147483647 - 1 { return 21 }
+					if c.maxI32 != 2147483647 { return 22 }
+					if c.maxU64 != 18446744073709551615 { return 23 }
+					if c.negExpF64 > -0.014 || c.negExpF64 < -0.016 { return 24 }
+					if c.bigF64 < 1.0e307 { return 25 }
 				}
 				_ => return 6
 			}
@@ -377,6 +547,20 @@ fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 			if !h.Contains("Usage: calc [OPTIONS] <OP> <BASE> [NUMS]...") { return 13 }
 			if !h.Contains("Arguments:") || !h.Contains("<OP>") || !h.Contains("[NUMS]...") { return 14 }
 
+			// 5. Integer overflow and minimum I64 positional parsing
+			match CalcCli.TryParse(["sum", "9223372036854775808"]) {
+				.Error(e) => {
+					if !e.Contains("out of range") { return 15 }
+				}
+				_ => return 16
+			}
+			match CalcCli.TryParse(["sum", "-9223372036854775808"]) {
+				.Parsed(c) => {
+					if c.base != -9223372036854775807 - 1 { return 17 }
+				}
+				_ => return 18
+			}
+
 			0
 		}
 		"""
@@ -386,10 +570,101 @@ fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 	})
 	_ = fs.Remove(projDir + "/.lin/gen/cli-gen/.lin_gen_stamp")
 
-	let outExe = projDir + "/e2e_pos_bin" + (if BuildTarget.OS == .Windows { ".exe" } else { "" })
-	t.Equal(RunProc(linBin, ["check", "--deny-warnings", projDir]), 0, "lin check --deny-warnings on positional CLI project must pass")
+	let outExe = projDir + "/e2e_pos_bin" + (if os.HostOs() == "windows" { ".exe" } else { "" })
+	t.Equal(RunProgram(linBin, ["check", "--deny-warnings", projDir]), 0, "lin check --deny-warnings on positional CLI project must pass")
 
-	t.Equal(RunProc(linBin, ["build", projDir, "-o", outExe]), 0, "lin build on positional CLI project must succeed")
+	t.Equal(RunProgram(linBin, ["build", projDir, "-o", outExe]), 0, "lin build on positional CLI project must succeed")
 
-	t.Equal(RunProc(outExe, []), 0, "compiled positional CLI binary must pass all assertions")
+	t.Equal(RunProgram(outExe, []), 0, "compiled positional CLI binary must pass all assertions")
+}
+
+@Test
+fun TestEndToEndDollarSignEscaping(t: ^testing.Test) {
+	let linBin = FindLinBinary()
+	if !HasLinBinary(linBin) { return }
+
+	let projDir = t.TempDir() + "/e2e_dollar"
+	let genDir = projDir + "/tools/cligen"
+	let srcDir = projDir + "/src"
+	let depSrcDir = projDir + "/deps/cli_gen/src"
+	_ = fs.EnsureDir(genDir)
+	_ = fs.EnsureDir(srcDir)
+	_ = fs.EnsureDir(depSrcDir)
+
+	let pkgAbs = FindCliGenPkgDir(t)
+	let depToml = "[package]\nname = \"cli_gen\"\nversion = \"0.1.0\"\nentry = \"src\"\n"
+	t.Assert(match fs.WriteText(projDir + "/deps/cli_gen/lin.toml", depToml) {
+		.Ok(_) => true
+		.Err(_) => false
+	})
+	for f in ["attrs.lin", "model.lin", "codegen.lin"] {
+		let content = t.AssertOk(fs.ReadText(pkgAbs + "/src/" + f))
+		t.Assert(match fs.WriteText(depSrcDir + "/" + f, content) {
+			.Ok(_) => true
+			.Err(_) => false
+		})
+	}
+
+	let rootToml = "[package]\nname = \"e2e_dollar\"\nversion = \"0.1.0\"\nentry = \"src\"\n\n[dependencies]\ncli_gen = { path = \"deps/cli_gen\" }\n\n[[generators]]\nname = \"cli-gen\"\nphase = \"sem\"\nentry = \"tools/cligen\"\n"
+	t.Assert(match fs.WriteText(projDir + "/lin.toml", rootToml) {
+		.Ok(_) => true
+		.Err(_) => false
+	})
+
+	let genToml = "[package]\nname = \"cligen_runner\"\nversion = \"0.1.0\"\nentry = \"main.lin\"\n\n[dependencies]\ncli_gen = { path = \"../../deps/cli_gen\" }\n"
+	t.Assert(match fs.WriteText(genDir + "/lin.toml", genToml) {
+		.Ok(_) => true
+		.Err(_) => false
+	})
+
+	let genMain = "import cli_gen\n\npub fun Main() -> I64 {\n\tcli_gen.RunGenerator()\n}\n"
+	t.Assert(match fs.WriteText(genDir + "/main.lin", genMain) {
+		.Ok(_) => true
+		.Err(_) => false
+	})
+
+	let appMain = """
+		import cli_gen
+
+		@cli_gen.Cli(name: "esc", about: "Inject \\\${HOME} and \\\${expr}")
+		pub struct EscCli {
+			@cli_gen.Flag(long: "token", defaultVal: "\\\${HOME}", help: "Uses \\\${expr} and \\\${HOME}")
+			pub token: String
+		}
+
+		pub fun Main() -> I64 {
+			let dollar = "$"
+			let expectedHome = dollar + "{HOME}"
+			let expectedExpr = dollar + "{expr}"
+			let h = EscCli.Help()
+			if !h.Contains("Inject " + expectedHome + " and " + expectedExpr) { return 1 }
+			if !h.Contains("Uses " + expectedExpr + " and " + expectedHome) { return 2 }
+			match EscCli.TryParse([]) {
+				.Parsed(c) => {
+					if c.token != expectedHome { return 3 }
+				}
+				_ => return 4
+			}
+			0
+		}
+		"""
+	t.Assert(match fs.WriteText(srcDir + "/main.lin", appMain) {
+		.Ok(_) => true
+		.Err(_) => false
+	})
+	_ = fs.Remove(projDir + "/.lin/gen/cli-gen/.lin_gen_stamp")
+
+	let outExe = projDir + "/e2e_dollar_bin" + (if os.HostOs() == "windows" { ".exe" } else { "" })
+	t.Equal(RunProgram(linBin, ["check", "--deny-warnings", projDir]), 0, "lin check --deny-warnings on dollar-injected CLI project must pass")
+
+	let genPath = projDir + "/.lin/gen/cli-gen/cli.gen.lin"
+	let genSrc = t.AssertOk(fs.ReadText(genPath))
+	t.Assert(genSrc.Contains("\\" + "$" + "{HOME}"), "generated source must escape dollar before `{`")
+	t.Assert(genSrc.Contains("\\" + "$" + "{expr}"), "generated source must escape dollar before interpolation expression")
+
+	let buildRc = RunProgram(linBin, ["build", projDir, "-o", outExe])
+	t.Equal(buildRc, 0, "lin build on dollar-injected CLI project must succeed")
+
+	let runRc = RunProgram(outExe, [])
+	t.Equal(runRc, 0, "compiled CLI binary must preserve literal dollar-brace text")
 }
