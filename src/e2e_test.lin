@@ -10,12 +10,16 @@ fun FindLinBinary() -> String {
 	let home = os.Env("LIN_HOME")
 	if home != "" {
 		if os.HostOs() == "windows" {
-			for cand in [home + "\\bin\\lin.exe", home + "\\.lin\\bin\\lin.exe"] {
-				if fs.Exists(cand) { return cand }
+			for cand in [home + #"\bin\lin.exe"#, home + #"\.lin\bin\lin.exe"#] {
+				if fs.Exists(cand) {
+					return cand
+				}
 			}
 		} else {
 			for cand in [home + "/bin/lin", home + "/.lin/bin/lin"] {
-				if fs.Exists(cand) { return cand }
+				if fs.Exists(cand) {
+					return cand
+				}
 			}
 		}
 	}
@@ -45,7 +49,7 @@ fun RunProgram(program: String, args: List[String]) -> I64 {
 fun FindCliGenPkgDir(t: ^testing.Test) -> String {
 	let cwd = t.AssertOk(os.Cwd()).Replace("\\", "/")
 	let toml = t.AssertOk(fs.ReadText(cwd + "/lin.toml"))
-	t.Assert(toml.Contains("name = \"cli-gen\""), "e2e must run from the cli-gen repository root")
+	t.Assert(toml.Contains(#"name = "cli-gen""#), "e2e must run from the cli-gen repository root")
 	cwd
 }
 
@@ -66,7 +70,7 @@ fun TestEndToEndSemGeneratorCompileAndRun(t: ^testing.Test) {
 	_ = fs.EnsureDir(depSrcDir)
 
 	let pkgAbs = FindCliGenPkgDir(t)
-	let depToml = "[package]\nname = \"cli_gen\"\nversion = \"0.1.0\"\nentry = \"src\"\n"
+	let depToml = #"[package]\#nname = "cli_gen"\#nversion = "0.1.0"\#nentry = "src"\#n"#
 	t.Assert(match fs.WriteText(projDir + "/deps/cli_gen/lin.toml", depToml) {
 		.Ok(_) => true
 		.Err(_) => false
@@ -80,13 +84,36 @@ fun TestEndToEndSemGeneratorCompileAndRun(t: ^testing.Test) {
 		})
 	}
 
-	let rootToml = "[package]\nname = \"e2e_demo\"\nversion = \"0.1.0\"\nentry = \"src\"\n\n[dependencies]\ncli_gen = { path = \"deps/cli_gen\" }\n\n[[generators]]\nname = \"cli-gen\"\nphase = \"sem\"\nentry = \"tools/cligen\"\n"
+	let rootToml = """
+		[package]
+		name = "e2e_demo"
+		version = "0.1.0"
+		entry = "src"
+
+		[dependencies]
+		cli_gen = { path = "deps/cli_gen" }
+
+		[[generators]]
+		name = "cli-gen"
+		phase = "sem"
+		entry = "tools/cligen"
+
+		"""
 	t.Assert(match fs.WriteText(projDir + "/lin.toml", rootToml) {
 		.Ok(_) => true
 		.Err(_) => false
 	})
 
-	let genToml = "[package]\nname = \"cligen_runner\"\nversion = \"0.1.0\"\nentry = \"main.lin\"\n\n[dependencies]\ncli_gen = { path = \"../../deps/cli_gen\" }\n"
+	let genToml = """
+		[package]
+		name = "cligen_runner"
+		version = "0.1.0"
+		entry = "main.lin"
+
+		[dependencies]
+		cli_gen = { path = "../../deps/cli_gen" }
+
+		"""
 	t.Assert(match fs.WriteText(genDir + "/lin.toml", genToml) {
 		.Ok(_) => true
 		.Err(_) => false
@@ -402,7 +429,11 @@ fun TestEndToEndSemGeneratorCompileAndRun(t: ^testing.Test) {
 	_ = fs.Remove(projDir + "/.lin/gen/cli-gen/.lin_gen_stamp")
 
 	let outExe = projDir + "/e2e_demo_bin" + (if os.HostOs() == "windows" { ".exe" } else { "" })
-	t.Equal(RunProgram(linBin, ["check", "--deny-warnings", projDir]), 0, "lin check --deny-warnings on generated CLI project must pass with zero warnings")
+	t.Equal(
+		RunProgram(linBin, ["check", "--deny-warnings", projDir]),
+		0,
+		"lin check --deny-warnings on generated CLI project must pass with zero warnings",
+	)
 
 	let buildRc = RunProgram(linBin, ["build", projDir, "-o", outExe])
 	t.Equal(buildRc, 0, "lin build with cli-gen sem generator must succeed")
@@ -414,7 +445,9 @@ fun TestEndToEndSemGeneratorCompileAndRun(t: ^testing.Test) {
 @Test
 fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 	let linBin = FindLinBinary()
-	if !HasLinBinary(linBin) { return }
+	if !HasLinBinary(linBin) {
+		return
+	}
 
 	let projDir = t.TempDir() + "/e2e_pos"
 	let genDir = projDir + "/tools/cligen"
@@ -425,7 +458,7 @@ fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 	_ = fs.EnsureDir(depSrcDir)
 
 	let pkgAbs = FindCliGenPkgDir(t)
-	let depToml = "[package]\nname = \"cli_gen\"\nversion = \"0.1.0\"\nentry = \"src\"\n"
+	let depToml = #"[package]\#nname = "cli_gen"\#nversion = "0.1.0"\#nentry = "src"\#n"#
 	t.Assert(match fs.WriteText(projDir + "/deps/cli_gen/lin.toml", depToml) {
 		.Ok(_) => true
 		.Err(_) => false
@@ -438,19 +471,49 @@ fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 		})
 	}
 
-	let rootToml = "[package]\nname = \"e2e_pos\"\nversion = \"0.1.0\"\nentry = \"src\"\n\n[dependencies]\ncli_gen = { path = \"deps/cli_gen\" }\n\n[[generators]]\nname = \"cli-gen\"\nphase = \"sem\"\nentry = \"tools/cligen\"\n"
+	let rootToml = """
+		[package]
+		name = "e2e_pos"
+		version = "0.1.0"
+		entry = "src"
+
+		[dependencies]
+		cli_gen = { path = "deps/cli_gen" }
+
+		[[generators]]
+		name = "cli-gen"
+		phase = "sem"
+		entry = "tools/cligen"
+
+		"""
 	t.Assert(match fs.WriteText(projDir + "/lin.toml", rootToml) {
 		.Ok(_) => true
 		.Err(_) => false
 	})
 
-	let genToml = "[package]\nname = \"cligen_runner\"\nversion = \"0.1.0\"\nentry = \"main.lin\"\n\n[dependencies]\ncli_gen = { path = \"../../deps/cli_gen\" }\n"
+	let genToml = """
+		[package]
+		name = "cligen_runner"
+		version = "0.1.0"
+		entry = "main.lin"
+
+		[dependencies]
+		cli_gen = { path = "../../deps/cli_gen" }
+
+		"""
 	t.Assert(match fs.WriteText(genDir + "/lin.toml", genToml) {
 		.Ok(_) => true
 		.Err(_) => false
 	})
 
-	let genMain = "import cli_gen\n\npub fun Main() -> I64 {\n\tcli_gen.RunGenerator()\n}\n"
+	let genMain = """
+		import cli_gen
+
+		pub fun Main() -> I64 {
+			cli_gen.RunGenerator()
+		}
+
+		"""
 	t.Assert(match fs.WriteText(genDir + "/main.lin", genMain) {
 		.Ok(_) => true
 		.Err(_) => false
@@ -571,7 +634,11 @@ fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 	_ = fs.Remove(projDir + "/.lin/gen/cli-gen/.lin_gen_stamp")
 
 	let outExe = projDir + "/e2e_pos_bin" + (if os.HostOs() == "windows" { ".exe" } else { "" })
-	t.Equal(RunProgram(linBin, ["check", "--deny-warnings", projDir]), 0, "lin check --deny-warnings on positional CLI project must pass")
+	t.Equal(
+		RunProgram(linBin, ["check", "--deny-warnings", projDir]),
+		0,
+		"lin check --deny-warnings on positional CLI project must pass",
+	)
 
 	t.Equal(RunProgram(linBin, ["build", projDir, "-o", outExe]), 0, "lin build on positional CLI project must succeed")
 
@@ -581,7 +648,9 @@ fun TestEndToEndPositionalNegativeNumbersAndErrors(t: ^testing.Test) {
 @Test
 fun TestEndToEndDollarSignEscaping(t: ^testing.Test) {
 	let linBin = FindLinBinary()
-	if !HasLinBinary(linBin) { return }
+	if !HasLinBinary(linBin) {
+		return
+	}
 
 	let projDir = t.TempDir() + "/e2e_dollar"
 	let genDir = projDir + "/tools/cligen"
@@ -592,7 +661,7 @@ fun TestEndToEndDollarSignEscaping(t: ^testing.Test) {
 	_ = fs.EnsureDir(depSrcDir)
 
 	let pkgAbs = FindCliGenPkgDir(t)
-	let depToml = "[package]\nname = \"cli_gen\"\nversion = \"0.1.0\"\nentry = \"src\"\n"
+	let depToml = #"[package]\#nname = "cli_gen"\#nversion = "0.1.0"\#nentry = "src"\#n"#
 	t.Assert(match fs.WriteText(projDir + "/deps/cli_gen/lin.toml", depToml) {
 		.Ok(_) => true
 		.Err(_) => false
@@ -605,30 +674,60 @@ fun TestEndToEndDollarSignEscaping(t: ^testing.Test) {
 		})
 	}
 
-	let rootToml = "[package]\nname = \"e2e_dollar\"\nversion = \"0.1.0\"\nentry = \"src\"\n\n[dependencies]\ncli_gen = { path = \"deps/cli_gen\" }\n\n[[generators]]\nname = \"cli-gen\"\nphase = \"sem\"\nentry = \"tools/cligen\"\n"
+	let rootToml = """
+		[package]
+		name = "e2e_dollar"
+		version = "0.1.0"
+		entry = "src"
+
+		[dependencies]
+		cli_gen = { path = "deps/cli_gen" }
+
+		[[generators]]
+		name = "cli-gen"
+		phase = "sem"
+		entry = "tools/cligen"
+
+		"""
 	t.Assert(match fs.WriteText(projDir + "/lin.toml", rootToml) {
 		.Ok(_) => true
 		.Err(_) => false
 	})
 
-	let genToml = "[package]\nname = \"cligen_runner\"\nversion = \"0.1.0\"\nentry = \"main.lin\"\n\n[dependencies]\ncli_gen = { path = \"../../deps/cli_gen\" }\n"
+	let genToml = """
+		[package]
+		name = "cligen_runner"
+		version = "0.1.0"
+		entry = "main.lin"
+
+		[dependencies]
+		cli_gen = { path = "../../deps/cli_gen" }
+
+		"""
 	t.Assert(match fs.WriteText(genDir + "/lin.toml", genToml) {
 		.Ok(_) => true
 		.Err(_) => false
 	})
 
-	let genMain = "import cli_gen\n\npub fun Main() -> I64 {\n\tcli_gen.RunGenerator()\n}\n"
+	let genMain = """
+		import cli_gen
+
+		pub fun Main() -> I64 {
+			cli_gen.RunGenerator()
+		}
+
+		"""
 	t.Assert(match fs.WriteText(genDir + "/main.lin", genMain) {
 		.Ok(_) => true
 		.Err(_) => false
 	})
 
-	let appMain = """
+	let appMain = #"""
 		import cli_gen
 
-		@cli_gen.Cli(name: "esc", about: "Inject \\\${HOME} and \\\${expr}")
+		@cli_gen.Cli(name: "esc", about: "Inject \${HOME} and \${expr}")
 		pub struct EscCli {
-			@cli_gen.Flag(long: "token", defaultVal: "\\\${HOME}", help: "Uses \\\${expr} and \\\${HOME}")
+			@cli_gen.Flag(long: "token", defaultVal: "\${HOME}", help: "Uses \${expr} and \${HOME}")
 			pub token: String
 		}
 
@@ -647,7 +746,7 @@ fun TestEndToEndDollarSignEscaping(t: ^testing.Test) {
 			}
 			0
 		}
-		"""
+		"""#
 	t.Assert(match fs.WriteText(srcDir + "/main.lin", appMain) {
 		.Ok(_) => true
 		.Err(_) => false
@@ -655,12 +754,19 @@ fun TestEndToEndDollarSignEscaping(t: ^testing.Test) {
 	_ = fs.Remove(projDir + "/.lin/gen/cli-gen/.lin_gen_stamp")
 
 	let outExe = projDir + "/e2e_dollar_bin" + (if os.HostOs() == "windows" { ".exe" } else { "" })
-	t.Equal(RunProgram(linBin, ["check", "--deny-warnings", projDir]), 0, "lin check --deny-warnings on dollar-injected CLI project must pass")
+	t.Equal(
+		RunProgram(linBin, ["check", "--deny-warnings", projDir]),
+		0,
+		"lin check --deny-warnings on dollar-injected CLI project must pass",
+	)
 
 	let genPath = projDir + "/.lin/gen/cli-gen/cli.gen.lin"
 	let genSrc = t.AssertOk(fs.ReadText(genPath))
 	t.Assert(genSrc.Contains("\\" + "$" + "{HOME}"), "generated source must escape dollar before `{`")
-	t.Assert(genSrc.Contains("\\" + "$" + "{expr}"), "generated source must escape dollar before interpolation expression")
+	t.Assert(
+		genSrc.Contains("\\" + "$" + "{expr}"),
+		"generated source must escape dollar before interpolation expression",
+	)
 
 	let buildRc = RunProgram(linBin, ["build", projDir, "-o", outExe])
 	t.Equal(buildRc, 0, "lin build on dollar-injected CLI project must succeed")

@@ -14,7 +14,9 @@ pub fun EscapeLinString(s: String) -> String {
 	for scan < n && !NeedsStringEscape(s.ByteAt(scan)) {
 		scan += 1
 	}
-	if scan == n { return s }
+	if scan == n {
+		return s
+	}
 	let sb = StringBuilder.WithCapacity(n + 8)
 	let bytes = s.Bytes()
 	var segStart = 0
@@ -26,9 +28,9 @@ pub fun EscapeLinString(s: String) -> String {
 				sb.AppendSlice(bytes[segStart..i])
 			}
 			if b == b'\\' {
-				sb.Append("\\\\")
+				sb.Append(#"\\"#)
 			} else if b == b'"' {
-				sb.Append("\\\"")
+				sb.Append(#"\""#)
 			} else if b == b'\n' {
 				sb.Append("\\n")
 			} else if b == b'\r' {
@@ -68,10 +70,14 @@ fun AppendPadded(sb: StringBuilder, s: String, width: I64) {
 
 fun ArgLabel(a: CliArgSpec) -> String {
 	if a.isVariadic {
-		if a.required { return "<" + a.displayName + ">..." }
+		if a.required {
+			return "<" + a.displayName + ">..."
+		}
 		return "[" + a.displayName + "]..."
 	}
-	if a.required { return "<" + a.displayName + ">" }
+	if a.required {
+		return "<" + a.displayName + ">"
+	}
 	"[" + a.displayName + "]"
 }
 
@@ -112,14 +118,22 @@ fun DefaultInitExpr(vt: CliValueType, hasDefault: Bool, defaultVal: String) -> S
 		.I64 => defaultVal
 		.I32 => defaultVal
 		.U64 => defaultVal
-		.F64 => if defaultVal.Contains(".") || defaultVal.Contains("e") || defaultVal.Contains("E") { defaultVal } else { defaultVal + ".0" }
+		.F64 => if defaultVal.Contains(".") || defaultVal.Contains("e") || defaultVal.Contains("E") {
+			defaultVal
+		} else {
+			defaultVal + ".0"
+		}
 		.Str => QuoteStr(defaultVal)
 		.OptBool => ".Some(" + defaultVal + ")"
 		.OptI64 => ".Some(" + defaultVal + ")"
 		.OptI32 => ".Some(" + defaultVal + ")"
 		.OptU64 => ".Some(" + defaultVal + ")"
 		.OptF64 => {
-			let fl = if defaultVal.Contains(".") || defaultVal.Contains("e") || defaultVal.Contains("E") { defaultVal } else { defaultVal + ".0" }
+			let fl = if defaultVal.Contains(".") || defaultVal.Contains("e") || defaultVal.Contains("E") {
+				defaultVal
+			} else {
+				defaultVal + ".0"
+			}
 			".Some(" + fl + ")"
 		}
 		.OptStr => ".Some(" + QuoteStr(defaultVal) + ")"
@@ -203,7 +217,11 @@ pub fun FormatHelpText(spec: CliCommandSpec) -> String {
 		lsb.Append("--")
 		lsb.Append(f.longName)
 		if !IsBoolFlag(f.valueType) {
-			let vname = if f.valueName != "" { f.valueName } else { DefaultValuePlaceholder(f.valueType) }
+			let vname = if f.valueName != "" {
+				f.valueName
+			} else {
+				DefaultValuePlaceholder(f.valueType)
+			}
 			lsb.Append(" <")
 			lsb.Append(vname)
 			lsb.Append(">")
@@ -305,7 +323,7 @@ fun EmitHelpers(sb: StringBuilder, needMask: I64) {
 	sb.Append("\tError(String)\n")
 	sb.Append("}\n\n")
 
-	if needMask & NEED_BOOL != 0 {
+	if (needMask & NEED_BOOL) != 0 {
 		sb.Append("fun CliGen_ParseBool(s: String) -> Bool ! String {\n")
 		sb.Append("\tif s == \"true\" || s == \"1\" || s == \"yes\" { return .Ok(true) }\n")
 		sb.Append("\tif s == \"false\" || s == \"0\" || s == \"no\" { return .Ok(false) }\n")
@@ -313,7 +331,7 @@ fun EmitHelpers(sb: StringBuilder, needMask: I64) {
 		sb.Append("}\n\n")
 	}
 
-	if needMask & (NEED_I64 | NEED_I32) != 0 {
+	if (needMask & (NEED_I64 | NEED_I32)) != 0 {
 		sb.Append("fun CliGen_ParseI64(s: String) -> I64 ! String {\n")
 		sb.Append("\tif s.Len() == 0 { return .Err(\"empty integer value\") }\n")
 		sb.Append("\tvar neg = false\n")
@@ -349,7 +367,7 @@ fun EmitHelpers(sb: StringBuilder, needMask: I64) {
 		sb.Append("}\n\n")
 	}
 
-	if needMask & NEED_I32 != 0 {
+	if (needMask & NEED_I32) != 0 {
 		sb.Append("fun CliGen_ParseI32(s: String) -> I32 ! String {\n")
 		sb.Append("\tlet v = try CliGen_ParseI64(s)\n")
 		sb.Append("\tif v < -2147483648 || v > 2147483647 { return .Err(\"integer out of I32 range: \" + s) }\n")
@@ -357,7 +375,7 @@ fun EmitHelpers(sb: StringBuilder, needMask: I64) {
 		sb.Append("}\n\n")
 	}
 
-	if needMask & NEED_U64 != 0 {
+	if (needMask & NEED_U64) != 0 {
 		sb.Append("fun CliGen_ParseU64(s: String) -> U64 ! String {\n")
 		sb.Append("\tif s.Len() == 0 { return .Err(\"empty unsigned integer value\") }\n")
 		sb.Append("\tvar i = 0\n")
@@ -377,7 +395,7 @@ fun EmitHelpers(sb: StringBuilder, needMask: I64) {
 		sb.Append("}\n\n")
 	}
 
-	if needMask & NEED_F64 != 0 {
+	if (needMask & NEED_F64) != 0 {
 		sb.Append("fun CliGen_ParseF64(s: String) -> F64 ! String {\n")
 		sb.Append("\tif s.Len() == 0 { return .Err(\"empty float value\") }\n")
 		sb.Append("\tvar neg = false\n")
@@ -577,7 +595,8 @@ pub fun GenerateCommandDef(spec: CliCommandSpec) -> String {
 	}
 
 	// 3. TryParse(args)
-	sb.Append("\t/// Parses CLI arguments into `CliAction[" + spec.structName + "]`, separating help/version requests from parse errors.\n")
+	sb.Append("\t/// Parses CLI arguments into `CliAction[" + spec.structName +
+		"]`, separating help/version requests from parse errors.\n")
 	sb.Append("\tpub fun TryParse(args: List[String]) -> CliAction[" + spec.structName + "] {\n")
 
 	// Local variables for flags
@@ -705,7 +724,9 @@ pub fun GenerateCommandDef(spec: CliCommandSpec) -> String {
 		sb.Append("\t\t\t\t\tlet _eqVal = if _hasEq { _tok.Slice(3, _tok.Len()) } else { \"\" }\n")
 		sb.Append("\t\t\t\t\tmatch _sh {\n")
 		for f in spec.flags {
-			if f.shortName == "" { continue }
+			if f.shortName == "" {
+				continue
+			}
 			sb.Append("\t\t\t\t\t\t" + QuoteStr(f.shortName) + " => {\n")
 			if IsBoolFlag(f.valueType) {
 				sb.Append("\t\t\t\t\t\t\tif _hasEq {\n")
@@ -750,7 +771,9 @@ pub fun GenerateCommandDef(spec: CliCommandSpec) -> String {
 			sb.Append("\t\t\t\t\t\tlet _ch = _tok.Slice(_ci, _ci + 1)\n")
 			sb.Append("\t\t\t\t\t\tmatch _ch {\n")
 			for f in spec.flags {
-				if f.shortName == "" || !IsBoolFlag(f.valueType) { continue }
+				if f.shortName == "" || !IsBoolFlag(f.valueType) {
+					continue
+				}
 				sb.Append("\t\t\t\t\t\t\t" + QuoteStr(f.shortName) + " => {\n")
 				sb.Append("\t\t\t\t\t\t\t\t_f_" + f.fieldName + " = true\n")
 				if f.required {
@@ -876,7 +899,8 @@ pub fun GenerateCommandDef(spec: CliCommandSpec) -> String {
 	sb.Append("\t}\n\n")
 
 	// 4. Parse(args) convenience wrapper
-	sb.Append("\t/// Parses CLI arguments into `" + spec.structName + "`, returning `.Err` on parse errors or help/version text.\n")
+	sb.Append("\t/// Parses CLI arguments into `" + spec.structName +
+		"`, returning `.Err` on parse errors or help/version text.\n")
 	sb.Append("\tpub fun Parse(args: List[String]) -> " + spec.structName + " ! String {\n")
 	sb.Append("\t\tmatch " + spec.structName + ".TryParse(args) {\n")
 	sb.Append("\t\t\t.Parsed(v) => .Ok(v)\n")
@@ -892,7 +916,9 @@ pub fun GenerateCommandDef(spec: CliCommandSpec) -> String {
 
 /// Generates complete `.gen.lin` source code for a validated list of `CliCommandSpec`s.
 pub fun GenerateSource(specs: List[CliCommandSpec]) -> String {
-	if specs.Len() == 0 { return "" }
+	if specs.Len() == 0 {
+		return ""
+	}
 	let sb = StringBuilder.WithCapacity(4096 + specs.Len() * 1024)
 	sb.Append("// Code generated by cli-gen. DO NOT EDIT.\n\n")
 
@@ -918,9 +944,9 @@ pub fun GenerateSource(specs: List[CliCommandSpec]) -> String {
 	sb.Build()
 }
 
-/// Runs `cli-gen` against a parsed `std.gen.Snapshot` and returns a `std.gen.GenOutput`.
-pub fun GenerateFromSnapshot(snap: gen.Snapshot) -> gen.GenOutput {
-	var out = gen.GenOutput.New()
+/// Runs `cli-gen` against a parsed `std.gen.Snapshot` and returns a `std.gen.Output`.
+pub fun GenerateFromSnapshot(snap: gen.Snapshot) -> gen.Output {
+	var out = gen.Output.New()
 	let extracted = ExtractCommands(snap)
 	var hasErr = false
 	for d in extracted.diagnostics {
@@ -940,12 +966,12 @@ pub fun GenerateFromSnapshot(snap: gen.Snapshot) -> gen.GenOutput {
 	out
 }
 
-/// Parses a semantic snapshot JSON string and generates `cli.gen.lin` into a `std.gen.GenOutput`.
-pub fun GenerateFromJson(snapshotJson: String) -> gen.GenOutput {
+/// Parses a semantic snapshot JSON string and generates `cli.gen.lin` into a `std.gen.Output`.
+pub fun GenerateFromJson(snapshotJson: String) -> gen.Output {
 	let snap = match gen.ParseSnapshot(snapshotJson) {
 		.Ok(s) => s
 		.Err(e) => {
-			var out = gen.GenOutput.New()
+			var out = gen.Output.New()
 			out.Error("lin.toml", 1, "cli-gen: " + e.ToString())
 			return out
 		}
@@ -958,7 +984,7 @@ pub fun RunGenerator() -> I64 {
 	let inp = match gen.ReadInput() {
 		.Ok(v) => v
 		.Err(e) => {
-			var out = gen.GenOutput.New()
+			var out = gen.Output.New()
 			out.Error("lin.toml", 1, "cli-gen: " + e.ToString())
 			return out.Emit()
 		}
