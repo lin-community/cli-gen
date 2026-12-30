@@ -6,7 +6,7 @@
 
 ## 环境要求
 
-- [Lin](https://github.com/linlang-dev/lin) `>= 0.22.0`
+- [Lin](https://github.com/linlang-dev/lin) `>= 0.22.0-rc.1`
 
 ## 特性
 
@@ -18,11 +18,11 @@
 
 ## 使用方法
 
-1. 在 `lin.toml` 中添加 `cli-gen`（要求 Lin `>= 0.22.0`）并注册 `phase = "sem"` 生成器：
+1. 在 `lin.toml` 中添加 `cli-gen`（要求 Lin `>= 0.22.0-rc.1`）并注册 `phase = "sem"` 生成器：
 
 ```toml
 [dependencies]
-cli_gen = { pkg = "lin-community/cli-gen", version = "0.1.3" }
+cli_gen = { pkg = "lin-community/cli-gen", version = "^0.1.4" }
 
 [[generators]]
 name = "cli-gen"
@@ -93,13 +93,28 @@ pub fun Main() -> I64 {
 - **模型与校验（`src/model.lin`）**：`CliValueType`、`CliFlagSpec`、`CliArgSpec`、`CliSubcmdSpec`、`CliExtraFieldSpec`、`CliCommandSpec`、`ExtractResult`、`ExtractCommands`、`ClassifyValueType`、`IsBoolFlag`、`IsOptionalType`、`IsListType`、`DefaultValuePlaceholder`、`ValidateDefaultValue`、`ToKebabCase`、`ToUpperSnake`
 - **代码生成（`src/codegen.lin`）**：`RunGenerator`、`GenerateFromJson`、`GenerateFromSnapshot`、`GenerateSource`、`GenerateCommandDef`、`FormatHelpText`、`EscapeLinString`
 
+## 性能基准
+
+在 `lin bench --opt speed --samples 5 --time 200ms .`（`Lin 0.22.0-rc.1`，`aarch64-macos`）下实测：
+
+| 基准测试 | 优化前（`0.1.3`） | 优化后（`0.1.4`） | 加速比 | B/op | allocs/op |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `BenchEscapeLinStringPlain` | 259.4 ns (0a) | 133.7 ns (0a) | 1.94x | 0 B | 0 |
+| `BenchEscapeLinStringSpecial` | 452.5 ns (1a) | 313.7 ns (1a) | 1.44x | 64 B | 1 |
+| `BenchToKebabCaseMixed` | 283.6 ns (1a) | 242.8 ns (1a) | 1.17x | 33 B | 1 |
+| `BenchValidateDefaultValues` | 140.8 ns (0a) | 71.9 ns (0a) | 1.96x | 0 B | 0 |
+| `BenchExtractCommands` | 14.1 us (40a) | 5.1 us (20a) | 2.76x | 3.6 KB | 20 |
+| `BenchFormatHelpText` | 7.8 us (48a) | 1.5 us (1a) | 5.20x | 1.0 KB | 1 |
+| `BenchGenerateSource` | 39.1 us (132a) | 16.0 us (5a) | 2.44x | 27.6 KB | 5 |
+| `BenchGenerateFromJson` | 240.2 us (571a) | 176.0 us (424a) | 1.36x | 93.9 KB | 424 |
+
 ## 本地检查与测试
 
 ```bash
 lin fmt --check .
-lin check --deny-warnings .
+lin check --deny-warnings --include-tests .
 lin test --no-cache -v .
-lin bench . --samples 5 --time 200ms
+lin bench --opt speed --samples 5 --time 200ms .
 ```
 
 ## 许可证

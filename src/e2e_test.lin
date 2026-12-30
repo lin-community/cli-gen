@@ -1,4 +1,4 @@
-@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_FS)
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_FS && BuildTarget.HAS_THREADS)
 
 import std.testing
 import std.fs

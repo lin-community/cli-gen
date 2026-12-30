@@ -2,44 +2,87 @@
 
 import std.gen
 
+@Inline
 @NoGC
 fun NeedsStringEscape(b: U8) -> Bool {
-	b == b'\\' || b == b'"' || b == b'\n' || b == b'\r' || b == b'\t' || b == b'$'
+	b <= b'\\' && (b == b'\\' || b == b'"' || b == b'\n' || b == b'\r' || b == b'\t' || b == b'$')
 }
 
-/// Escapes a string for embedding inside a Lin double-quoted string literal.
-pub fun EscapeLinString(s: String) -> String {
-	let n = s.Len()
+@Inline
+fun AppendEscapedByte(sb: StringBuilder, b: U8) {
+	if b == b'\\' {
+		sb.Append(#"\\"#)
+	} else if b == b'"' {
+		sb.Append(#"\""#)
+	} else if b == b'\n' {
+		sb.Append("\\n")
+	} else if b == b'\r' {
+		sb.Append("\\r")
+	} else if b == b'\t' {
+		sb.Append("\\t")
+	} else {
+		sb.Append("\\$")
+	}
+}
+
+fun AppendEscapedLinString(sb: StringBuilder, s: String) {
+	let bytes = s.Bytes()
+	let n = bytes.Len()
 	var scan = 0
-	for scan < n && !NeedsStringEscape(s.ByteAt(scan)) {
+	for scan < n && !NeedsStringEscape(bytes[scan]) {
 		scan += 1
 	}
 	if scan == n {
-		return s
+		sb.Append(s)
+		return
 	}
-	let sb = StringBuilder.WithCapacity(n + 8)
-	let bytes = s.Bytes()
-	var segStart = 0
-	var i = 0
+	if scan > 0 {
+		sb.AppendSlice(bytes[0..scan])
+	}
+	AppendEscapedByte(sb, bytes[scan])
+	var segStart = scan + 1
+	var i = segStart
 	for i < n {
 		let b = bytes[i]
 		if NeedsStringEscape(b) {
 			if i > segStart {
 				sb.AppendSlice(bytes[segStart..i])
 			}
-			if b == b'\\' {
-				sb.Append(#"\\"#)
-			} else if b == b'"' {
-				sb.Append(#"\""#)
-			} else if b == b'\n' {
-				sb.Append("\\n")
-			} else if b == b'\r' {
-				sb.Append("\\r")
-			} else if b == b'\t' {
-				sb.Append("\\t")
-			} else {
-				sb.Append("\\$")
+			AppendEscapedByte(sb, b)
+			segStart = i + 1
+		}
+		i += 1
+	}
+	if segStart < n {
+		sb.AppendSlice(bytes[segStart..n])
+	}
+}
+
+/// Escapes a string for embedding inside a Lin double-quoted string literal.
+pub fun EscapeLinString(s: String) -> String {
+	let bytes = s.Bytes()
+	let n = bytes.Len()
+	var scan = 0
+	for scan < n && !NeedsStringEscape(bytes[scan]) {
+		scan += 1
+	}
+	if scan == n {
+		return s
+	}
+	let sb = StringBuilder.WithCapacity(n + 8)
+	if scan > 0 {
+		sb.AppendSlice(bytes[0..scan])
+	}
+	AppendEscapedByte(sb, bytes[scan])
+	var segStart = scan + 1
+	var i = segStart
+	for i < n {
+		let b = bytes[i]
+		if NeedsStringEscape(b) {
+			if i > segStart {
+				sb.AppendSlice(bytes[segStart..i])
 			}
+			AppendEscapedByte(sb, b)
 			segStart = i + 1
 		}
 		i += 1
@@ -50,35 +93,45 @@ pub fun EscapeLinString(s: String) -> String {
 	sb.Build()
 }
 
-fun QuoteStr(s: String) -> String {
-	let escaped = EscapeLinString(s)
-	let sb = StringBuilder.WithCapacity(escaped.Len() + 2)
+@Inline
+fun AppendQuotedStr(sb: StringBuilder, s: String) {
 	sb.AppendByte(b'"')
-	sb.Append(escaped)
+	AppendEscapedLinString(sb, s)
 	sb.AppendByte(b'"')
-	sb.Build()
 }
 
-fun AppendPadded(sb: StringBuilder, s: String, width: I64) {
-	sb.Append(s)
-	var i = s.Len()
-	for i < width {
+@Inline
+fun AppendSpaces(sb: StringBuilder, count: I64) {
+	var rem = count
+	for rem >= 8 {
+		sb.Append("        ")
+		rem -= 8
+	}
+	for rem > 0 {
 		sb.AppendByte(b' ')
-		i += 1
+		rem -= 1
 	}
 }
 
-fun ArgLabel(a: CliArgSpec) -> String {
-	if a.isVariadic {
-		if a.required {
-			return "<" + a.displayName + ">..."
-		}
-		return "[" + a.displayName + "]..."
-	}
+@Inline
+fun AppendArgLabel(sb: StringBuilder, a: CliArgSpec) {
 	if a.required {
-		return "<" + a.displayName + ">"
+		sb.AppendByte(b'<')
+		sb.Append(a.displayName)
+		sb.AppendByte(b'>')
+	} else {
+		sb.AppendByte(b'[')
+		sb.Append(a.displayName)
+		sb.AppendByte(b']')
 	}
-	"[" + a.displayName + "]"
+	if a.isVariadic {
+		sb.Append("...")
+	}
+}
+
+@Inline
+fun ArgLabelLen(a: CliArgSpec) -> I64 {
+	a.displayName.Len() + 2 + (if a.isVariadic { 3 } else { 0 })
 }
 
 fun LinTypeName(vt: CliValueType) -> String {
@@ -100,45 +153,55 @@ fun LinTypeName(vt: CliValueType) -> String {
 	}
 }
 
-fun DefaultInitExpr(vt: CliValueType, hasDefault: Bool, defaultVal: String) -> String {
+fun AppendDefaultInitExpr(sb: StringBuilder, vt: CliValueType, hasDefault: Bool, defaultVal: String) {
 	if !hasDefault {
-		return match vt {
-			.Bool => "false"
-			.I64 => "0"
-			.I32 => "0"
-			.U64 => "0"
-			.F64 => "0.0"
-			.Str => "\"\""
-			.OptBool | .OptI64 | .OptI32 | .OptU64 | .OptF64 | .OptStr => ".None"
-			.ListStr | .ListI64 => "[]"
+		match vt {
+			.Bool => sb.Append("false")
+			.I64 | .I32 | .U64 => sb.Append("0")
+			.F64 => sb.Append("0.0")
+			.Str => sb.Append("\"\"")
+			.OptBool | .OptI64 | .OptI32 | .OptU64 | .OptF64 | .OptStr => sb.Append(".None")
+			.ListStr | .ListI64 => sb.Append("[]")
 		}
+		return
 	}
 	match vt {
-		.Bool => defaultVal
-		.I64 => defaultVal
-		.I32 => defaultVal
-		.U64 => defaultVal
-		.F64 => if defaultVal.Contains(".") || defaultVal.Contains("e") || defaultVal.Contains("E") {
-			defaultVal
-		} else {
-			defaultVal + ".0"
-		}
-		.Str => QuoteStr(defaultVal)
-		.OptBool => ".Some(" + defaultVal + ")"
-		.OptI64 => ".Some(" + defaultVal + ")"
-		.OptI32 => ".Some(" + defaultVal + ")"
-		.OptU64 => ".Some(" + defaultVal + ")"
-		.OptF64 => {
-			let fl = if defaultVal.Contains(".") || defaultVal.Contains("e") || defaultVal.Contains("E") {
-				defaultVal
-			} else {
-				defaultVal + ".0"
+		.Bool | .I64 | .I32 | .U64 => sb.Append(defaultVal)
+		.F64 => {
+			sb.Append(defaultVal)
+			if !defaultVal.Contains(".") && !defaultVal.Contains("e") && !defaultVal.Contains("E") {
+				sb.Append(".0")
 			}
-			".Some(" + fl + ")"
 		}
-		.OptStr => ".Some(" + QuoteStr(defaultVal) + ")"
-		.ListStr => "[" + QuoteStr(defaultVal) + "]"
-		.ListI64 => "[" + defaultVal + "]"
+		.Str => AppendQuotedStr(sb, defaultVal)
+		.OptBool | .OptI64 | .OptI32 | .OptU64 => {
+			sb.Append(".Some(")
+			sb.Append(defaultVal)
+			sb.AppendByte(b')')
+		}
+		.OptF64 => {
+			sb.Append(".Some(")
+			sb.Append(defaultVal)
+			if !defaultVal.Contains(".") && !defaultVal.Contains("e") && !defaultVal.Contains("E") {
+				sb.Append(".0")
+			}
+			sb.AppendByte(b')')
+		}
+		.OptStr => {
+			sb.Append(".Some(")
+			AppendQuotedStr(sb, defaultVal)
+			sb.AppendByte(b')')
+		}
+		.ListStr => {
+			sb.AppendByte(b'[')
+			AppendQuotedStr(sb, defaultVal)
+			sb.AppendByte(b']')
+		}
+		.ListI64 => {
+			sb.AppendByte(b'[')
+			sb.Append(defaultVal)
+			sb.AppendByte(b']')
+		}
 	}
 }
 
@@ -147,132 +210,124 @@ pub fun FormatHelpText(spec: CliCommandSpec) -> String {
 	let sb = StringBuilder.WithCapacity(256 + spec.args.Len() * 56 + spec.flags.Len() * 72 + spec.subcommands.Len() * 40)
 	if spec.version != "" {
 		sb.Append(spec.appName)
-		sb.Append(" ")
+		sb.AppendByte(b' ')
 		sb.Append(spec.version)
-		sb.Append("\n")
+		sb.AppendByte(b'\n')
 	}
 	if spec.about != "" {
 		sb.Append(spec.about)
-		sb.Append("\n")
+		sb.AppendByte(b'\n')
 	}
 	if spec.version != "" || spec.about != "" {
-		sb.Append("\n")
+		sb.AppendByte(b'\n')
 	}
 
 	sb.Append("Usage: ")
 	sb.Append(spec.appName)
 	sb.Append(" [OPTIONS]")
 	for a in spec.args {
-		sb.Append(" ")
-		sb.Append(ArgLabel(a))
+		sb.AppendByte(b' ')
+		AppendArgLabel(sb, a)
 	}
 	if spec.subcommands.Len() > 0 {
 		sb.Append(" <COMMAND>")
 	}
-	sb.Append("\n")
+	sb.AppendByte(b'\n')
 
 	if spec.args.Len() > 0 {
 		sb.Append("\nArguments:\n")
-		let argLabels: List[String] = []
 		var maxW: I64 = 0
 		for a in spec.args {
-			let lbl = ArgLabel(a)
-			argLabels.Push(lbl)
-			if lbl.Len() > maxW {
-				maxW = lbl.Len()
+			let w = ArgLabelLen(a)
+			if w > maxW {
+				maxW = w
 			}
 		}
-		var ai = 0
-		for ai < spec.args.Len() {
-			let a = spec.args[ai]
+		for a in spec.args {
 			sb.Append("  ")
-			AppendPadded(sb, argLabels[ai], maxW + 2)
+			AppendArgLabel(sb, a)
+			AppendSpaces(sb, maxW + 2 - ArgLabelLen(a))
 			sb.Append(a.help)
 			if a.hasDefault && a.defaultVal != "" {
 				if a.help != "" {
-					sb.Append(" ")
+					sb.AppendByte(b' ')
 				}
 				sb.Append("(default: ")
 				sb.Append(a.defaultVal)
-				sb.Append(")")
+				sb.AppendByte(b')')
 			}
-			sb.Append("\n")
-			ai += 1
+			sb.AppendByte(b'\n')
 		}
 	}
 
 	sb.Append("\nOptions:\n")
-	let optLabels: List[String] = []
-	let optDescs: List[String] = []
-	var maxOptW: I64 = 0
+	var maxOptW: I64 = 10 // len("-h, --help")
+	if spec.version != "" && 13 > maxOptW {
+		maxOptW = 13 // len("-V, --version")
+	}
 	for f in spec.flags {
-		let lsb = StringBuilder.WithCapacity(24 + f.longName.Len() + f.valueName.Len())
-		if f.shortName != "" {
-			lsb.AppendByte(b'-')
-			lsb.Append(f.shortName)
-			lsb.Append(", ")
-		} else {
-			lsb.Append("    ")
+		var w = 6 + f.longName.Len() // ("-s, " or "    ") + "--" + longName
+		if !IsBoolFlag(f.valueType) {
+			let vlen = if f.valueName != "" {
+				f.valueName.Len()
+			} else {
+				DefaultValuePlaceholder(f.valueType).Len()
+			}
+			w += 3 + vlen // " <" + vname + ">"
 		}
-		lsb.Append("--")
-		lsb.Append(f.longName)
+		if w > maxOptW {
+			maxOptW = w
+		}
+	}
+
+	for f in spec.flags {
+		sb.Append("  ")
+		var w = 6 + f.longName.Len()
+		if f.shortName != "" {
+			sb.AppendByte(b'-')
+			sb.Append(f.shortName)
+			sb.Append(", --")
+		} else {
+			sb.Append("    --")
+		}
+		sb.Append(f.longName)
 		if !IsBoolFlag(f.valueType) {
 			let vname = if f.valueName != "" {
 				f.valueName
 			} else {
 				DefaultValuePlaceholder(f.valueType)
 			}
-			lsb.Append(" <")
-			lsb.Append(vname)
-			lsb.Append(">")
+			sb.Append(" <")
+			sb.Append(vname)
+			sb.AppendByte(b'>')
+			w += 3 + vname.Len()
 		}
-		let lbl = lsb.Build()
-		if lbl.Len() > maxOptW {
-			maxOptW = lbl.Len()
-		}
-		optLabels.Push(lbl)
-
-		let dsb = StringBuilder.WithCapacity(f.help.Len() + f.defaultVal.Len() + 24)
-		dsb.Append(f.help)
+		AppendSpaces(sb, maxOptW + 2 - w)
+		sb.Append(f.help)
 		if f.required {
 			if f.help != "" {
-				dsb.Append(" ")
+				sb.AppendByte(b' ')
 			}
-			dsb.Append("[required]")
+			sb.Append("[required]")
 		} else if f.hasDefault && !IsBoolFlag(f.valueType) {
 			if f.help != "" {
-				dsb.Append(" ")
+				sb.AppendByte(b' ')
 			}
-			dsb.Append("(default: ")
-			dsb.Append(f.defaultVal)
-			dsb.Append(")")
+			sb.Append("(default: ")
+			sb.Append(f.defaultVal)
+			sb.AppendByte(b')')
 		}
-		optDescs.Push(dsb.Build())
+		sb.AppendByte(b'\n')
 	}
 
-	let helpLbl = "-h, --help"
-	if helpLbl.Len() > maxOptW {
-		maxOptW = helpLbl.Len()
-	}
-	optLabels.Push(helpLbl)
-	optDescs.Push("Print help")
+	sb.Append("  -h, --help")
+	AppendSpaces(sb, maxOptW + 2 - 10)
+	sb.Append("Print help\n")
 
 	if spec.version != "" {
-		let verLbl = "-V, --version"
-		if verLbl.Len() > maxOptW {
-			maxOptW = verLbl.Len()
-		}
-		optLabels.Push(verLbl)
-		optDescs.Push("Print version")
-	}
-
-	var oi = 0
-	for oi < optLabels.Len() {
-		sb.Append("  ")
-		AppendPadded(sb, optLabels[oi], maxOptW + 2)
-		sb.Append(optDescs[oi])
-		sb.Append("\n")
-		oi += 1
+		sb.Append("  -V, --version")
+		AppendSpaces(sb, maxOptW + 2 - 13)
+		sb.Append("Print version\n")
 	}
 
 	if spec.subcommands.Len() > 0 {
@@ -285,12 +340,13 @@ pub fun FormatHelpText(spec: CliCommandSpec) -> String {
 		}
 		for sc in spec.subcommands {
 			sb.Append("  ")
-			AppendPadded(sb, sc.cmdName, maxSubW + 2)
+			sb.Append(sc.cmdName)
+			AppendSpaces(sb, maxSubW + 2 - sc.cmdName.Len())
 			sb.Append(sc.about)
-			sb.Append("\n")
+			sb.AppendByte(b'\n')
 		}
-		sb.Append("  ")
-		AppendPadded(sb, "help", maxSubW + 2)
+		sb.Append("  help")
+		AppendSpaces(sb, maxSubW + 2 - 4)
 		sb.Append("Print this message or the help of a subcommand\n")
 	}
 
@@ -459,116 +515,92 @@ fun EmitHelpers(sb: StringBuilder, needMask: I64) {
 	}
 }
 
-fun EmitAssignParsedValue(sb: StringBuilder, indent: String, varName: String, vt: CliValueType, rawExpr: String) {
+fun EmitAssignParsedValue(
+	sb: StringBuilder,
+	indent: String,
+	varPrefix: String,
+	fieldName: String,
+	vt: CliValueType,
+	rawExpr: String,
+) {
 	match vt {
-		.Bool => {
-			sb.Append(indent + "match CliGen_ParseBool(" + rawExpr + ") {\n")
-			sb.Append(indent + "\t.Ok(v) => { " + varName + " = v }\n")
-			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
-			sb.Append(indent + "}\n")
-		}
-		.OptBool => {
-			sb.Append(indent + "match CliGen_ParseBool(" + rawExpr + ") {\n")
-			sb.Append(indent + "\t.Ok(v) => { " + varName + " = .Some(v) }\n")
-			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
-			sb.Append(indent + "}\n")
-		}
-		.I64 => {
-			sb.Append(indent + "match CliGen_ParseI64(" + rawExpr + ") {\n")
-			sb.Append(indent + "\t.Ok(v) => { " + varName + " = v }\n")
-			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
-			sb.Append(indent + "}\n")
-		}
-		.OptI64 => {
-			sb.Append(indent + "match CliGen_ParseI64(" + rawExpr + ") {\n")
-			sb.Append(indent + "\t.Ok(v) => { " + varName + " = .Some(v) }\n")
-			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
-			sb.Append(indent + "}\n")
-		}
-		.I32 => {
-			sb.Append(indent + "match CliGen_ParseI32(" + rawExpr + ") {\n")
-			sb.Append(indent + "\t.Ok(v) => { " + varName + " = v }\n")
-			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
-			sb.Append(indent + "}\n")
-		}
-		.OptI32 => {
-			sb.Append(indent + "match CliGen_ParseI32(" + rawExpr + ") {\n")
-			sb.Append(indent + "\t.Ok(v) => { " + varName + " = .Some(v) }\n")
-			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
-			sb.Append(indent + "}\n")
-		}
-		.U64 => {
-			sb.Append(indent + "match CliGen_ParseU64(" + rawExpr + ") {\n")
-			sb.Append(indent + "\t.Ok(v) => { " + varName + " = v }\n")
-			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
-			sb.Append(indent + "}\n")
-		}
-		.OptU64 => {
-			sb.Append(indent + "match CliGen_ParseU64(" + rawExpr + ") {\n")
-			sb.Append(indent + "\t.Ok(v) => { " + varName + " = .Some(v) }\n")
-			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
-			sb.Append(indent + "}\n")
-		}
-		.F64 => {
-			sb.Append(indent + "match CliGen_ParseF64(" + rawExpr + ") {\n")
-			sb.Append(indent + "\t.Ok(v) => { " + varName + " = v }\n")
-			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
-			sb.Append(indent + "}\n")
-		}
-		.OptF64 => {
-			sb.Append(indent + "match CliGen_ParseF64(" + rawExpr + ") {\n")
-			sb.Append(indent + "\t.Ok(v) => { " + varName + " = .Some(v) }\n")
-			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
-			sb.Append(indent + "}\n")
+		.Bool | .OptBool | .I64 | .OptI64 | .I32 | .OptI32 | .U64 | .OptU64 | .F64 | .OptF64 | .ListI64 => {
+			let fnName = match vt {
+				.Bool | .OptBool => "CliGen_ParseBool("
+				.I64 | .OptI64 | .ListI64 => "CliGen_ParseI64("
+				.I32 | .OptI32 => "CliGen_ParseI32("
+				.U64 | .OptU64 => "CliGen_ParseU64("
+				_ => "CliGen_ParseF64("
+			}
+			sb.Append(indent)
+			sb.Append("match ")
+			sb.Append(fnName)
+			sb.Append(rawExpr)
+			sb.Append(") {\n")
+			sb.Append(indent)
+			sb.Append("\t.Ok(v) => { ")
+			sb.Append(varPrefix)
+			sb.Append(fieldName)
+			match vt {
+				.OptBool | .OptI64 | .OptI32 | .OptU64 | .OptF64 => sb.Append(" = .Some(v) }\n")
+				.ListI64 => sb.Append(".Push(v) }\n")
+				_ => sb.Append(" = v }\n")
+			}
+			sb.Append(indent)
+			sb.Append("\t.Err(e) => return .Error(e)\n")
+			sb.Append(indent)
+			sb.Append("}\n")
 		}
 		.Str => {
-			sb.Append(indent + varName + " = " + rawExpr + "\n")
+			sb.Append(indent)
+			sb.Append(varPrefix)
+			sb.Append(fieldName)
+			sb.Append(" = ")
+			sb.Append(rawExpr)
+			sb.AppendByte(b'\n')
 		}
 		.OptStr => {
-			sb.Append(indent + varName + " = .Some(" + rawExpr + ")\n")
+			sb.Append(indent)
+			sb.Append(varPrefix)
+			sb.Append(fieldName)
+			sb.Append(" = .Some(")
+			sb.Append(rawExpr)
+			sb.Append(")\n")
 		}
 		.ListStr => {
-			sb.Append(indent + varName + ".Push(" + rawExpr + ")\n")
-		}
-		.ListI64 => {
-			sb.Append(indent + "match CliGen_ParseI64(" + rawExpr + ") {\n")
-			sb.Append(indent + "\t.Ok(v) => { " + varName + ".Push(v) }\n")
-			sb.Append(indent + "\t.Err(e) => return .Error(e)\n")
-			sb.Append(indent + "}\n")
+			sb.Append(indent)
+			sb.Append(varPrefix)
+			sb.Append(fieldName)
+			sb.Append(".Push(")
+			sb.Append(rawExpr)
+			sb.Append(")\n")
 		}
 	}
 }
 
-/// Generates the `def <StructName> { ... }` block for a single `CliCommandSpec`.
-pub fun GenerateCommandDef(spec: CliCommandSpec) -> String {
-	let sb = StringBuilder.WithCapacity(1024 + spec.flags.Len() * 256 + spec.args.Len() * 160 + spec.subcommands.Len() * 128)
+fun EmitCommandDef(sb: StringBuilder, spec: CliCommandSpec) {
 	let helpText = FormatHelpText(spec)
-	let hasShorts = {
-		var found = false
-		for f in spec.flags {
-			if f.shortName != "" {
-				found = true
+	var hasShorts = false
+	var hasBoolShorts = false
+	for f in spec.flags {
+		if f.shortName != "" {
+			hasShorts = true
+			if IsBoolFlag(f.valueType) {
+				hasBoolShorts = true
 			}
 		}
-		found
-	}
-	let hasBoolShorts = {
-		var found = false
-		for f in spec.flags {
-			if f.shortName != "" && IsBoolFlag(f.valueType) {
-				found = true
-			}
-		}
-		found
 	}
 
-	sb.Append("def " + spec.structName + " {\n")
+	sb.Append("def ")
+	sb.Append(spec.structName)
+	sb.Append(" {\n")
 
 	// 1. Help()
-	sb.Append("\t/// Returns the formatted `--help` usage text for `" + spec.appName + "`.\n")
-	sb.Append("\tpub fun Help() -> String {\n")
-	sb.Append("\t\t" + QuoteStr(helpText) + "\n")
-	sb.Append("\t}\n\n")
+	sb.Append("\t/// Returns the formatted `--help` usage text for `")
+	sb.Append(spec.appName)
+	sb.Append("`.\n\tpub fun Help() -> String {\n\t\t")
+	AppendQuotedStr(sb, helpText)
+	sb.Append("\n\t}\n\n")
 
 	// 2. HelpFor(subcommand) & ActiveSubcommand(self) if subcommands exist
 	if spec.subcommands.Len() > 0 {
@@ -576,57 +608,78 @@ pub fun GenerateCommandDef(spec: CliCommandSpec) -> String {
 		sb.Append("\tpub fun HelpFor(subcommand: String) -> String {\n")
 		sb.Append("\t\tmatch subcommand {\n")
 		for sc in spec.subcommands {
-			sb.Append("\t\t\t" + QuoteStr(sc.cmdName) + " => " + sc.targetStruct + ".Help()\n")
+			sb.Append("\t\t\t")
+			AppendQuotedStr(sb, sc.cmdName)
+			sb.Append(" => ")
+			sb.Append(sc.targetStruct)
+			sb.Append(".Help()\n")
 		}
-		sb.Append("\t\t\t_ => " + spec.structName + ".Help()\n")
-		sb.Append("\t\t}\n")
-		sb.Append("\t}\n\n")
+		sb.Append("\t\t\t_ => ")
+		sb.Append(spec.structName)
+		sb.Append(".Help()\n\t\t}\n\t}\n\n")
 
 		sb.Append("\t/// Returns the name of the matched subcommand, or `\"\"` if none was selected.\n")
 		sb.Append("\tpub fun ActiveSubcommand(self) -> String {\n")
 		for sc in spec.subcommands {
-			sb.Append("\t\tmatch self." + sc.fieldName + " {\n")
-			sb.Append("\t\t\t.Some(_) => return " + QuoteStr(sc.cmdName) + "\n")
-			sb.Append("\t\t\t.None => {}\n")
-			sb.Append("\t\t}\n")
+			sb.Append("\t\tmatch self.")
+			sb.Append(sc.fieldName)
+			sb.Append(" {\n\t\t\t.Some(_) => return ")
+			AppendQuotedStr(sb, sc.cmdName)
+			sb.Append("\n\t\t\t.None => {}\n\t\t}\n")
 		}
-		sb.Append("\t\t\"\"\n")
-		sb.Append("\t}\n\n")
+		sb.Append("\t\t\"\"\n\t}\n\n")
 	}
 
 	// 3. TryParse(args)
-	sb.Append("\t/// Parses CLI arguments into `CliAction[" + spec.structName +
-		"]`, separating help/version requests from parse errors.\n")
-	sb.Append("\tpub fun TryParse(args: List[String]) -> CliAction[" + spec.structName + "] {\n")
+	sb.Append("\t/// Parses CLI arguments into `CliAction[")
+	sb.Append(spec.structName)
+	sb.Append("]`, separating help/version requests from parse errors.\n")
+	sb.Append("\tpub fun TryParse(args: List[String]) -> CliAction[")
+	sb.Append(spec.structName)
+	sb.Append("] {\n")
 
 	// Local variables for flags
 	for f in spec.flags {
-		let vName = "_f_" + f.fieldName
-		let initExpr = DefaultInitExpr(f.valueType, f.hasDefault, f.defaultVal)
 		if IsListType(f.valueType) {
-			sb.Append("\t\tlet " + vName + ": " + LinTypeName(f.valueType) + " = " + initExpr + "\n")
+			sb.Append("\t\tlet _f_")
 		} else {
-			sb.Append("\t\tvar " + vName + ": " + LinTypeName(f.valueType) + " = " + initExpr + "\n")
+			sb.Append("\t\tvar _f_")
 		}
+		sb.Append(f.fieldName)
+		sb.Append(": ")
+		sb.Append(LinTypeName(f.valueType))
+		sb.Append(" = ")
+		AppendDefaultInitExpr(sb, f.valueType, f.hasDefault, f.defaultVal)
+		sb.AppendByte(b'\n')
 		if f.required {
-			sb.Append("\t\tvar _set_" + f.fieldName + " = false\n")
+			sb.Append("\t\tvar _set_")
+			sb.Append(f.fieldName)
+			sb.Append(" = false\n")
 		}
 	}
 
 	// Local variables for positional args
 	for a in spec.args {
-		let vName = "_a_" + a.fieldName
-		let initExpr = DefaultInitExpr(a.valueType, a.hasDefault, a.defaultVal)
 		if IsListType(a.valueType) {
-			sb.Append("\t\tlet " + vName + ": " + LinTypeName(a.valueType) + " = " + initExpr + "\n")
+			sb.Append("\t\tlet _a_")
 		} else {
-			sb.Append("\t\tvar " + vName + ": " + LinTypeName(a.valueType) + " = " + initExpr + "\n")
+			sb.Append("\t\tvar _a_")
 		}
+		sb.Append(a.fieldName)
+		sb.Append(": ")
+		sb.Append(LinTypeName(a.valueType))
+		sb.Append(" = ")
+		AppendDefaultInitExpr(sb, a.valueType, a.hasDefault, a.defaultVal)
+		sb.AppendByte(b'\n')
 	}
 
 	// Local variables for subcommands
 	for sc in spec.subcommands {
-		sb.Append("\t\tvar _sub_" + sc.fieldName + ": ?" + sc.targetStruct + " = .None\n")
+		sb.Append("\t\tvar _sub_")
+		sb.Append(sc.fieldName)
+		sb.Append(": ?")
+		sb.Append(sc.targetStruct)
+		sb.Append(" = .None\n")
 	}
 
 	sb.Append("\t\tlet _pos: List[String] = []\n")
@@ -645,12 +698,16 @@ pub fun GenerateCommandDef(spec: CliCommandSpec) -> String {
 	sb.Append("\t\t\t\tcontinue\n")
 	sb.Append("\t\t\t}\n")
 	sb.Append("\t\t\tif _tok == \"-h\" || _tok == \"--help\" {\n")
-	sb.Append("\t\t\t\treturn .Help(" + spec.structName + ".Help())\n")
-	sb.Append("\t\t\t}\n")
+	sb.Append("\t\t\t\treturn .Help(")
+	sb.Append(spec.structName)
+	sb.Append(".Help())\n\t\t\t}\n")
 	if spec.version != "" {
 		sb.Append("\t\t\tif _tok == \"-V\" || _tok == \"--version\" {\n")
-		sb.Append("\t\t\t\treturn .Version(" + QuoteStr(spec.appName + " " + spec.version) + ")\n")
-		sb.Append("\t\t\t}\n")
+		sb.Append("\t\t\t\treturn .Version(\"")
+		AppendEscapedLinString(sb, spec.appName)
+		sb.AppendByte(b' ')
+		AppendEscapedLinString(sb, spec.version)
+		sb.Append("\")\n\t\t\t}\n")
 	}
 
 	// Long flags `--name` or `--name=val`
@@ -674,31 +731,38 @@ pub fun GenerateCommandDef(spec: CliCommandSpec) -> String {
 		sb.Append("\t\t\t\t}\n")
 		sb.Append("\t\t\t\tmatch _name {\n")
 		for f in spec.flags {
-			sb.Append("\t\t\t\t\t" + QuoteStr(f.longName) + " => {\n")
+			sb.Append("\t\t\t\t\t")
+			AppendQuotedStr(sb, f.longName)
+			sb.Append(" => {\n")
 			if IsBoolFlag(f.valueType) {
 				sb.Append("\t\t\t\t\t\tif _hasEq {\n")
-				EmitAssignParsedValue(sb, "\t\t\t\t\t\t\t", "_f_" + f.fieldName, f.valueType, "_eqVal")
-				sb.Append("\t\t\t\t\t\t} else {\n")
-				sb.Append("\t\t\t\t\t\t\t_f_" + f.fieldName + " = true\n")
-				sb.Append("\t\t\t\t\t\t}\n")
+				EmitAssignParsedValue(sb, "\t\t\t\t\t\t\t", "_f_", f.fieldName, f.valueType, "_eqVal")
+				sb.Append("\t\t\t\t\t\t} else {\n\t\t\t\t\t\t\t_f_")
+				sb.Append(f.fieldName)
+				sb.Append(" = true\n\t\t\t\t\t\t}\n")
 				if f.required {
-					sb.Append("\t\t\t\t\t\t_set_" + f.fieldName + " = true\n")
+					sb.Append("\t\t\t\t\t\t_set_")
+					sb.Append(f.fieldName)
+					sb.Append(" = true\n")
 				}
 				sb.Append("\t\t\t\t\t\t_i += 1\n")
 			} else {
 				sb.Append("\t\t\t\t\t\tvar _raw = _eqVal\n")
 				sb.Append("\t\t\t\t\t\tif !_hasEq {\n")
 				sb.Append("\t\t\t\t\t\t\tif _i + 1 >= args.Len() {\n")
-				sb.Append("\t\t\t\t\t\t\t\treturn .Error(\"missing value for flag: --" + EscapeLinString(f.longName) + "\")\n")
-				sb.Append("\t\t\t\t\t\t\t}\n")
+				sb.Append("\t\t\t\t\t\t\t\treturn .Error(\"missing value for flag: --")
+				AppendEscapedLinString(sb, f.longName)
+				sb.Append("\")\n\t\t\t\t\t\t\t}\n")
 				sb.Append("\t\t\t\t\t\t\t_raw = args[_i + 1]\n")
 				sb.Append("\t\t\t\t\t\t\t_i += 2\n")
 				sb.Append("\t\t\t\t\t\t} else {\n")
 				sb.Append("\t\t\t\t\t\t\t_i += 1\n")
 				sb.Append("\t\t\t\t\t\t}\n")
-				EmitAssignParsedValue(sb, "\t\t\t\t\t\t", "_f_" + f.fieldName, f.valueType, "_raw")
+				EmitAssignParsedValue(sb, "\t\t\t\t\t\t", "_f_", f.fieldName, f.valueType, "_raw")
 				if f.required {
-					sb.Append("\t\t\t\t\t\t_set_" + f.fieldName + " = true\n")
+					sb.Append("\t\t\t\t\t\t_set_")
+					sb.Append(f.fieldName)
+					sb.Append(" = true\n")
 				}
 			}
 			sb.Append("\t\t\t\t\t}\n")
@@ -727,15 +791,19 @@ pub fun GenerateCommandDef(spec: CliCommandSpec) -> String {
 			if f.shortName == "" {
 				continue
 			}
-			sb.Append("\t\t\t\t\t\t" + QuoteStr(f.shortName) + " => {\n")
+			sb.Append("\t\t\t\t\t\t")
+			AppendQuotedStr(sb, f.shortName)
+			sb.Append(" => {\n")
 			if IsBoolFlag(f.valueType) {
 				sb.Append("\t\t\t\t\t\t\tif _hasEq {\n")
-				EmitAssignParsedValue(sb, "\t\t\t\t\t\t\t\t", "_f_" + f.fieldName, f.valueType, "_eqVal")
-				sb.Append("\t\t\t\t\t\t\t} else {\n")
-				sb.Append("\t\t\t\t\t\t\t\t_f_" + f.fieldName + " = true\n")
-				sb.Append("\t\t\t\t\t\t\t}\n")
+				EmitAssignParsedValue(sb, "\t\t\t\t\t\t\t\t", "_f_", f.fieldName, f.valueType, "_eqVal")
+				sb.Append("\t\t\t\t\t\t\t} else {\n\t\t\t\t\t\t\t\t_f_")
+				sb.Append(f.fieldName)
+				sb.Append(" = true\n\t\t\t\t\t\t\t}\n")
 				if f.required {
-					sb.Append("\t\t\t\t\t\t\t_set_" + f.fieldName + " = true\n")
+					sb.Append("\t\t\t\t\t\t\t_set_")
+					sb.Append(f.fieldName)
+					sb.Append(" = true\n")
 				}
 				sb.Append("\t\t\t\t\t\t\t_i += 1\n")
 				sb.Append("\t\t\t\t\t\t\tcontinue\n")
@@ -743,16 +811,19 @@ pub fun GenerateCommandDef(spec: CliCommandSpec) -> String {
 				sb.Append("\t\t\t\t\t\t\tvar _raw = _eqVal\n")
 				sb.Append("\t\t\t\t\t\t\tif !_hasEq {\n")
 				sb.Append("\t\t\t\t\t\t\t\tif _i + 1 >= args.Len() {\n")
-				sb.Append("\t\t\t\t\t\t\t\t\treturn .Error(\"missing value for flag: -" + EscapeLinString(f.shortName) + "\")\n")
-				sb.Append("\t\t\t\t\t\t\t\t}\n")
+				sb.Append("\t\t\t\t\t\t\t\t\treturn .Error(\"missing value for flag: -")
+				AppendEscapedLinString(sb, f.shortName)
+				sb.Append("\")\n\t\t\t\t\t\t\t\t}\n")
 				sb.Append("\t\t\t\t\t\t\t\t_raw = args[_i + 1]\n")
 				sb.Append("\t\t\t\t\t\t\t\t_i += 2\n")
 				sb.Append("\t\t\t\t\t\t\t} else {\n")
 				sb.Append("\t\t\t\t\t\t\t\t_i += 1\n")
 				sb.Append("\t\t\t\t\t\t\t}\n")
-				EmitAssignParsedValue(sb, "\t\t\t\t\t\t\t", "_f_" + f.fieldName, f.valueType, "_raw")
+				EmitAssignParsedValue(sb, "\t\t\t\t\t\t\t", "_f_", f.fieldName, f.valueType, "_raw")
 				if f.required {
-					sb.Append("\t\t\t\t\t\t\t_set_" + f.fieldName + " = true\n")
+					sb.Append("\t\t\t\t\t\t\t_set_")
+					sb.Append(f.fieldName)
+					sb.Append(" = true\n")
 				}
 				sb.Append("\t\t\t\t\t\t\tcontinue\n")
 			}
@@ -774,10 +845,15 @@ pub fun GenerateCommandDef(spec: CliCommandSpec) -> String {
 				if f.shortName == "" || !IsBoolFlag(f.valueType) {
 					continue
 				}
-				sb.Append("\t\t\t\t\t\t\t" + QuoteStr(f.shortName) + " => {\n")
-				sb.Append("\t\t\t\t\t\t\t\t_f_" + f.fieldName + " = true\n")
+				sb.Append("\t\t\t\t\t\t\t")
+				AppendQuotedStr(sb, f.shortName)
+				sb.Append(" => {\n\t\t\t\t\t\t\t\t_f_")
+				sb.Append(f.fieldName)
+				sb.Append(" = true\n")
 				if f.required {
-					sb.Append("\t\t\t\t\t\t\t\t_set_" + f.fieldName + " = true\n")
+					sb.Append("\t\t\t\t\t\t\t\t_set_")
+					sb.Append(f.fieldName)
+					sb.Append(" = true\n")
 				}
 				sb.Append("\t\t\t\t\t\t\t}\n")
 			}
@@ -798,10 +874,12 @@ pub fun GenerateCommandDef(spec: CliCommandSpec) -> String {
 	if spec.subcommands.Len() > 0 {
 		sb.Append("\t\t\tif _tok == \"help\" {\n")
 		sb.Append("\t\t\t\tif _i + 1 < args.Len() {\n")
-		sb.Append("\t\t\t\t\treturn .Help(" + spec.structName + ".HelpFor(args[_i + 1]))\n")
-		sb.Append("\t\t\t\t}\n")
-		sb.Append("\t\t\t\treturn .Help(" + spec.structName + ".Help())\n")
-		sb.Append("\t\t\t}\n")
+		sb.Append("\t\t\t\t\treturn .Help(")
+		sb.Append(spec.structName)
+		sb.Append(".HelpFor(args[_i + 1]))\n\t\t\t\t}\n")
+		sb.Append("\t\t\t\treturn .Help(")
+		sb.Append(spec.structName)
+		sb.Append(".Help())\n\t\t\t}\n")
 		sb.Append("\t\t\tlet _subArgs: List[String] = []\n")
 		sb.Append("\t\t\tvar _si = _i + 1\n")
 		sb.Append("\t\t\tfor _si < args.Len() {\n")
@@ -810,17 +888,17 @@ pub fun GenerateCommandDef(spec: CliCommandSpec) -> String {
 		sb.Append("\t\t\t}\n")
 		sb.Append("\t\t\tmatch _tok {\n")
 		for sc in spec.subcommands {
-			sb.Append("\t\t\t\t" + QuoteStr(sc.cmdName) + " => {\n")
-			sb.Append("\t\t\t\t\tmatch " + sc.targetStruct + ".TryParse(_subArgs) {\n")
-			sb.Append("\t\t\t\t\t\t.Parsed(v) => {\n")
-			sb.Append("\t\t\t\t\t\t\t_sub_" + sc.fieldName + " = .Some(v)\n")
-			sb.Append("\t\t\t\t\t\t\tbreak\n")
-			sb.Append("\t\t\t\t\t\t}\n")
+			sb.Append("\t\t\t\t")
+			AppendQuotedStr(sb, sc.cmdName)
+			sb.Append(" => {\n\t\t\t\t\tmatch ")
+			sb.Append(sc.targetStruct)
+			sb.Append(".TryParse(_subArgs) {\n\t\t\t\t\t\t.Parsed(v) => {\n\t\t\t\t\t\t\t_sub_")
+			sb.Append(sc.fieldName)
+			sb.Append(" = .Some(v)\n\t\t\t\t\t\t\tbreak\n\t\t\t\t\t\t}\n")
 			sb.Append("\t\t\t\t\t\t.Help(h) => return .Help(h)\n")
 			sb.Append("\t\t\t\t\t\t.Version(v) => return .Version(v)\n")
 			sb.Append("\t\t\t\t\t\t.Error(e) => return .Error(e)\n")
-			sb.Append("\t\t\t\t\t}\n")
-			sb.Append("\t\t\t\t}\n")
+			sb.Append("\t\t\t\t\t}\n\t\t\t\t}\n")
 		}
 		if spec.args.Len() > 0 {
 			sb.Append("\t\t\t\t_ => {\n")
@@ -840,9 +918,11 @@ pub fun GenerateCommandDef(spec: CliCommandSpec) -> String {
 	// Validate required flags
 	for f in spec.flags {
 		if f.required {
-			sb.Append("\t\tif !_set_" + f.fieldName + " {\n")
-			sb.Append("\t\t\treturn .Error(\"missing required flag: --" + EscapeLinString(f.longName) + "\")\n")
-			sb.Append("\t\t}\n")
+			sb.Append("\t\tif !_set_")
+			sb.Append(f.fieldName)
+			sb.Append(" {\n\t\t\treturn .Error(\"missing required flag: --")
+			AppendEscapedLinString(sb, f.longName)
+			sb.Append("\")\n\t\t}\n")
 		}
 	}
 
@@ -850,24 +930,26 @@ pub fun GenerateCommandDef(spec: CliCommandSpec) -> String {
 	if spec.args.Len() > 0 {
 		sb.Append("\t\tvar _posIdx = 0\n")
 		for a in spec.args {
-			let vName = "_a_" + a.fieldName
 			if a.isVariadic {
 				sb.Append("\t\tfor _posIdx < _pos.Len() {\n")
-				EmitAssignParsedValue(sb, "\t\t\t", vName, a.valueType, "_pos[_posIdx]")
+				EmitAssignParsedValue(sb, "\t\t\t", "_a_", a.fieldName, a.valueType, "_pos[_posIdx]")
 				sb.Append("\t\t\t_posIdx += 1\n")
 				sb.Append("\t\t}\n")
 				if a.required {
-					sb.Append("\t\tif " + vName + ".Len() == 0 {\n")
-					sb.Append("\t\t\treturn .Error(\"missing required argument: <" + EscapeLinString(a.displayName) + ">\")\n")
-					sb.Append("\t\t}\n")
+					sb.Append("\t\tif _a_")
+					sb.Append(a.fieldName)
+					sb.Append(".Len() == 0 {\n\t\t\treturn .Error(\"missing required argument: <")
+					AppendEscapedLinString(sb, a.displayName)
+					sb.Append(">\")\n\t\t}\n")
 				}
 			} else {
 				sb.Append("\t\tif _posIdx < _pos.Len() {\n")
-				EmitAssignParsedValue(sb, "\t\t\t", vName, a.valueType, "_pos[_posIdx]")
+				EmitAssignParsedValue(sb, "\t\t\t", "_a_", a.fieldName, a.valueType, "_pos[_posIdx]")
 				sb.Append("\t\t\t_posIdx += 1\n")
 				if a.required {
-					sb.Append("\t\t} else {\n")
-					sb.Append("\t\t\treturn .Error(\"missing required argument: <" + EscapeLinString(a.displayName) + ">\")\n")
+					sb.Append("\t\t} else {\n\t\t\treturn .Error(\"missing required argument: <")
+					AppendEscapedLinString(sb, a.displayName)
+					sb.Append(">\")\n")
 				}
 				sb.Append("\t\t}\n")
 			}
@@ -882,35 +964,59 @@ pub fun GenerateCommandDef(spec: CliCommandSpec) -> String {
 	}
 
 	// Construct resulting struct
-	sb.Append("\t\t.Parsed(" + spec.structName + "{\n")
+	sb.Append("\t\t.Parsed(")
+	sb.Append(spec.structName)
+	sb.Append("{\n")
 	for f in spec.flags {
-		sb.Append("\t\t\t" + f.fieldName + ": _f_" + f.fieldName + "\n")
+		sb.Append("\t\t\t")
+		sb.Append(f.fieldName)
+		sb.Append(": _f_")
+		sb.Append(f.fieldName)
+		sb.AppendByte(b'\n')
 	}
 	for a in spec.args {
-		sb.Append("\t\t\t" + a.fieldName + ": _a_" + a.fieldName + "\n")
+		sb.Append("\t\t\t")
+		sb.Append(a.fieldName)
+		sb.Append(": _a_")
+		sb.Append(a.fieldName)
+		sb.AppendByte(b'\n')
 	}
 	for sc in spec.subcommands {
-		sb.Append("\t\t\t" + sc.fieldName + ": _sub_" + sc.fieldName + "\n")
+		sb.Append("\t\t\t")
+		sb.Append(sc.fieldName)
+		sb.Append(": _sub_")
+		sb.Append(sc.fieldName)
+		sb.AppendByte(b'\n')
 	}
 	for ef in spec.extraFields {
-		sb.Append("\t\t\t" + ef.fieldName + ": " + DefaultInitExpr(ef.valueType, false, "") + "\n")
+		sb.Append("\t\t\t")
+		sb.Append(ef.fieldName)
+		sb.Append(": ")
+		AppendDefaultInitExpr(sb, ef.valueType, false, "")
+		sb.AppendByte(b'\n')
 	}
-	sb.Append("\t\t})\n")
-	sb.Append("\t}\n\n")
+	sb.Append("\t\t})\n\t}\n\n")
 
 	// 4. Parse(args) convenience wrapper
-	sb.Append("\t/// Parses CLI arguments into `" + spec.structName +
-		"`, returning `.Err` on parse errors or help/version text.\n")
-	sb.Append("\tpub fun Parse(args: List[String]) -> " + spec.structName + " ! String {\n")
-	sb.Append("\t\tmatch " + spec.structName + ".TryParse(args) {\n")
+	sb.Append("\t/// Parses CLI arguments into `")
+	sb.Append(spec.structName)
+	sb.Append("`, returning `.Err` on parse errors or help/version text.\n")
+	sb.Append("\tpub fun Parse(args: List[String]) -> ")
+	sb.Append(spec.structName)
+	sb.Append(" ! String {\n\t\tmatch ")
+	sb.Append(spec.structName)
+	sb.Append(".TryParse(args) {\n")
 	sb.Append("\t\t\t.Parsed(v) => .Ok(v)\n")
 	sb.Append("\t\t\t.Help(h) => .Err(h)\n")
 	sb.Append("\t\t\t.Version(v) => .Err(v)\n")
 	sb.Append("\t\t\t.Error(e) => .Err(e)\n")
-	sb.Append("\t\t}\n")
-	sb.Append("\t}\n")
+	sb.Append("\t\t}\n\t}\n}\n")
+}
 
-	sb.Append("}\n")
+/// Generates the `def <StructName> { ... }` block for a single `CliCommandSpec`.
+pub fun GenerateCommandDef(spec: CliCommandSpec) -> String {
+	let sb = StringBuilder.WithCapacity(1024 + spec.flags.Len() * 256 + spec.args.Len() * 160 + spec.subcommands.Len() * 128)
+	EmitCommandDef(sb, spec)
 	sb.Build()
 }
 
@@ -919,11 +1025,10 @@ pub fun GenerateSource(specs: List[CliCommandSpec]) -> String {
 	if specs.Len() == 0 {
 		return ""
 	}
-	let sb = StringBuilder.WithCapacity(4096 + specs.Len() * 1024)
-	sb.Append("// Code generated by cli-gen. DO NOT EDIT.\n\n")
-
+	var estCap: I64 = 4096
 	var needMask: I64 = 0
 	for spec in specs {
+		estCap += 1024 + spec.flags.Len() * 256 + spec.args.Len() * 160 + spec.subcommands.Len() * 128
 		for f in spec.flags {
 			needMask = MarkTypeNeed(f.valueType, needMask)
 		}
@@ -931,14 +1036,16 @@ pub fun GenerateSource(specs: List[CliCommandSpec]) -> String {
 			needMask = MarkTypeNeed(a.valueType, needMask)
 		}
 	}
+	let sb = StringBuilder.WithCapacity(estCap)
+	sb.Append("// Code generated by cli-gen. DO NOT EDIT.\n\n")
 	EmitHelpers(sb, needMask)
 
 	var i = 0
 	for i < specs.Len() {
 		if i > 0 {
-			sb.Append("\n")
+			sb.AppendByte(b'\n')
 		}
-		sb.Append(GenerateCommandDef(specs[i]))
+		EmitCommandDef(sb, specs[i])
 		i += 1
 	}
 	sb.Build()
