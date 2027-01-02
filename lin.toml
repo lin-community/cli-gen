@@ -1,6 +1,6 @@
 [package]
 name = "cli-gen"
-version = "0.1.5"
+version = "0.1.6"
 entry = "src"
 lin = ">=0.22.0"
 description = "Pure-Lin std.gen source generator for strongly typed CLI argument parsing, help text, and subcommand dispatch."

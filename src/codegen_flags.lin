@@ -1,0 +1,167 @@
+//! Long and short flag parsing code emission for `cli-gen`.
+
+fun EmitLongFlagBranch(sb: StringBuilder, spec: CliCommandSpec) {
+	// Long flags `--name` or `--name=val`
+	sb.Append("\t\t\tif _tok.StartsWith(\"--\") {\n")
+	if spec.flags.Len() == 0 {
+		sb.Append("\t\t\t\treturn .Error(\"unknown flag: \" + _tok)\n")
+		sb.Append("\t\t\t}\n")
+		return
+	}
+	sb.Append("\t\t\t\tlet _body = _tok.Slice(2, _tok.Len())\n")
+	sb.Append("\t\t\t\tvar _name = _body\n")
+	sb.Append("\t\t\t\tvar _hasEq = false\n")
+	sb.Append("\t\t\t\tvar _eqVal = \"\"\n")
+	sb.Append("\t\t\t\tvar _ei = 0\n")
+	sb.Append("\t\t\t\tfor _ei < _body.Len() {\n")
+	sb.Append("\t\t\t\t\tif _body.ByteAt(_ei) == b'=' {\n")
+	sb.Append("\t\t\t\t\t\t_name = _body.Slice(0, _ei)\n")
+	sb.Append("\t\t\t\t\t\t_eqVal = _body.Slice(_ei + 1, _body.Len())\n")
+	sb.Append("\t\t\t\t\t\t_hasEq = true\n")
+	sb.Append("\t\t\t\t\t\tbreak\n")
+	sb.Append("\t\t\t\t\t}\n")
+	sb.Append("\t\t\t\t\t_ei += 1\n")
+	sb.Append("\t\t\t\t}\n")
+	sb.Append("\t\t\t\tmatch _name {\n")
+	for f in spec.flags {
+		sb.Append("\t\t\t\t\t")
+		AppendQuotedStr(sb, f.longName)
+		sb.Append(" => {\n")
+		if IsBoolFlag(f.valueType) {
+			sb.Append("\t\t\t\t\t\tif _hasEq {\n")
+			EmitAssignParsedValue(sb, "\t\t\t\t\t\t\t", "_f_", f.fieldName, f.valueType, "_eqVal")
+			sb.Append("\t\t\t\t\t\t} else {\n\t\t\t\t\t\t\t_f_")
+			sb.Append(f.fieldName)
+			sb.Append(" = true\n\t\t\t\t\t\t}\n")
+			if f.required {
+				sb.Append("\t\t\t\t\t\t_set_")
+				sb.Append(f.fieldName)
+				sb.Append(" = true\n")
+			}
+			sb.Append("\t\t\t\t\t\t_i += 1\n")
+		} else {
+			sb.Append("\t\t\t\t\t\tvar _raw = _eqVal\n")
+			sb.Append("\t\t\t\t\t\tif !_hasEq {\n")
+			sb.Append("\t\t\t\t\t\t\tif _i + 1 >= args.Len() {\n")
+			sb.Append("\t\t\t\t\t\t\t\treturn .Error(\"missing value for flag: --")
+			AppendEscapedLinString(sb, f.longName)
+			sb.Append("\")\n\t\t\t\t\t\t\t}\n")
+			sb.Append("\t\t\t\t\t\t\t_raw = args[_i + 1]\n")
+			sb.Append("\t\t\t\t\t\t\t_i += 2\n")
+			sb.Append("\t\t\t\t\t\t} else {\n")
+			sb.Append("\t\t\t\t\t\t\t_i += 1\n")
+			sb.Append("\t\t\t\t\t\t}\n")
+			EmitAssignParsedValue(sb, "\t\t\t\t\t\t", "_f_", f.fieldName, f.valueType, "_raw")
+			if f.required {
+				sb.Append("\t\t\t\t\t\t_set_")
+				sb.Append(f.fieldName)
+				sb.Append(" = true\n")
+			}
+		}
+		sb.Append("\t\t\t\t\t}\n")
+	}
+	sb.Append("\t\t\t\t\t_ => return .Error(\"unknown flag: --\" + _name)\n")
+	sb.Append("\t\t\t\t}\n")
+	sb.Append("\t\t\t\tcontinue\n")
+	sb.Append("\t\t\t}\n")
+}
+
+fun EmitShortFlagBranch(sb: StringBuilder, spec: CliCommandSpec, hasShorts: Bool, hasBoolShorts: Bool) {
+	// Short flags `-s`, `-s val`, `-s=val`, or combined bool flags `-vr`
+	sb.Append("\t\t\tif _tok.StartsWith(\"-\") && _tok.Len() >= 2 {\n")
+	sb.Append("\t\t\t\tlet _firstB = _tok.ByteAt(1)\n")
+	sb.Append("\t\t\t\tlet _isNegNum = _firstB >= b'0' && _firstB <= b'9'\n")
+	if !hasShorts {
+		sb.Append("\t\t\t\tif !_isNegNum {\n")
+		sb.Append("\t\t\t\t\treturn .Error(\"unknown flag: \" + _tok)\n")
+		sb.Append("\t\t\t\t}\n")
+		sb.Append("\t\t\t}\n")
+		return
+	}
+	sb.Append("\t\t\t\tif _tok.Len() == 2 || (_tok.Len() > 2 && _tok.ByteAt(2) == b'=') {\n")
+	sb.Append("\t\t\t\t\tlet _sh = _tok.Slice(1, 2)\n")
+	sb.Append("\t\t\t\t\tlet _hasEq = _tok.Len() > 2\n")
+	sb.Append("\t\t\t\t\tlet _eqVal = if _hasEq { _tok.Slice(3, _tok.Len()) } else { \"\" }\n")
+	sb.Append("\t\t\t\t\tmatch _sh {\n")
+	for f in spec.flags {
+		if f.shortName == "" {
+			continue
+		}
+		sb.Append("\t\t\t\t\t\t")
+		AppendQuotedStr(sb, f.shortName)
+		sb.Append(" => {\n")
+		if IsBoolFlag(f.valueType) {
+			sb.Append("\t\t\t\t\t\t\tif _hasEq {\n")
+			EmitAssignParsedValue(sb, "\t\t\t\t\t\t\t\t", "_f_", f.fieldName, f.valueType, "_eqVal")
+			sb.Append("\t\t\t\t\t\t\t} else {\n\t\t\t\t\t\t\t\t_f_")
+			sb.Append(f.fieldName)
+			sb.Append(" = true\n\t\t\t\t\t\t\t}\n")
+			if f.required {
+				sb.Append("\t\t\t\t\t\t\t_set_")
+				sb.Append(f.fieldName)
+				sb.Append(" = true\n")
+			}
+			sb.Append("\t\t\t\t\t\t\t_i += 1\n")
+			sb.Append("\t\t\t\t\t\t\tcontinue\n")
+		} else {
+			sb.Append("\t\t\t\t\t\t\tvar _raw = _eqVal\n")
+			sb.Append("\t\t\t\t\t\t\tif !_hasEq {\n")
+			sb.Append("\t\t\t\t\t\t\t\tif _i + 1 >= args.Len() {\n")
+			sb.Append("\t\t\t\t\t\t\t\t\treturn .Error(\"missing value for flag: -")
+			AppendEscapedLinString(sb, f.shortName)
+			sb.Append("\")\n\t\t\t\t\t\t\t\t}\n")
+			sb.Append("\t\t\t\t\t\t\t\t_raw = args[_i + 1]\n")
+			sb.Append("\t\t\t\t\t\t\t\t_i += 2\n")
+			sb.Append("\t\t\t\t\t\t\t} else {\n")
+			sb.Append("\t\t\t\t\t\t\t\t_i += 1\n")
+			sb.Append("\t\t\t\t\t\t\t}\n")
+			EmitAssignParsedValue(sb, "\t\t\t\t\t\t\t", "_f_", f.fieldName, f.valueType, "_raw")
+			if f.required {
+				sb.Append("\t\t\t\t\t\t\t_set_")
+				sb.Append(f.fieldName)
+				sb.Append(" = true\n")
+			}
+			sb.Append("\t\t\t\t\t\t\tcontinue\n")
+		}
+		sb.Append("\t\t\t\t\t\t}\n")
+	}
+	sb.Append("\t\t\t\t\t\t_ => {\n")
+	sb.Append("\t\t\t\t\t\t\tif !_isNegNum {\n")
+	sb.Append("\t\t\t\t\t\t\t\treturn .Error(\"unknown flag: -\" + _sh)\n")
+	sb.Append("\t\t\t\t\t\t\t}\n")
+	sb.Append("\t\t\t\t\t\t}\n")
+	sb.Append("\t\t\t\t\t}\n")
+	sb.Append("\t\t\t\t} else if !_isNegNum {\n")
+	if hasBoolShorts {
+		sb.Append("\t\t\t\t\tvar _ci = 1\n")
+		sb.Append("\t\t\t\t\tfor _ci < _tok.Len() {\n")
+		sb.Append("\t\t\t\t\t\tlet _ch = _tok.Slice(_ci, _ci + 1)\n")
+		sb.Append("\t\t\t\t\t\tmatch _ch {\n")
+		for f in spec.flags {
+			if f.shortName == "" || !IsBoolFlag(f.valueType) {
+				continue
+			}
+			sb.Append("\t\t\t\t\t\t\t")
+			AppendQuotedStr(sb, f.shortName)
+			sb.Append(" => {\n\t\t\t\t\t\t\t\t_f_")
+			sb.Append(f.fieldName)
+			sb.Append(" = true\n")
+			if f.required {
+				sb.Append("\t\t\t\t\t\t\t\t_set_")
+				sb.Append(f.fieldName)
+				sb.Append(" = true\n")
+			}
+			sb.Append("\t\t\t\t\t\t\t}\n")
+		}
+		sb.Append("\t\t\t\t\t\t\t_ => return .Error(\"unknown or non-boolean short flag in bundle: -\" + _ch)\n")
+		sb.Append("\t\t\t\t\t\t}\n")
+		sb.Append("\t\t\t\t\t\t_ci += 1\n")
+		sb.Append("\t\t\t\t\t}\n")
+		sb.Append("\t\t\t\t\t_i += 1\n")
+		sb.Append("\t\t\t\t\tcontinue\n")
+	} else {
+		sb.Append("\t\t\t\t\treturn .Error(\"unknown flag: \" + _tok)\n")
+	}
+	sb.Append("\t\t\t\t}\n")
+	sb.Append("\t\t\t}\n")
+}

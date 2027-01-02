@@ -1,0 +1,352 @@
+//! String escaping, default initializer expressions, and static `--help` text formatting for `cli-gen`.
+
+@Inline
+@NoGC
+fun NeedsStringEscape(b: U8) -> Bool {
+	b <= b'\\' && (b == b'\\' || b == b'"' || b == b'\n' || b == b'\r' || b == b'\t' || b == b'$')
+}
+
+@Inline
+fun AppendEscapedByte(sb: StringBuilder, b: U8) {
+	if b == b'\\' {
+		sb.Append(#"\\"#)
+	} else if b == b'"' {
+		sb.Append(#"\""#)
+	} else if b == b'\n' {
+		sb.Append("\\n")
+	} else if b == b'\r' {
+		sb.Append("\\r")
+	} else if b == b'\t' {
+		sb.Append("\\t")
+	} else {
+		sb.Append("\\$")
+	}
+}
+
+fun AppendEscapedLinString(sb: StringBuilder, s: String) {
+	let bytes = s.Bytes()
+	let n = bytes.Len()
+	var scan = 0
+	for scan < n && !NeedsStringEscape(bytes[scan]) {
+		scan += 1
+	}
+	if scan == n {
+		sb.Append(s)
+		return
+	}
+	if scan > 0 {
+		sb.AppendSlice(bytes[0..scan])
+	}
+	AppendEscapedByte(sb, bytes[scan])
+	var segStart = scan + 1
+	var i = segStart
+	for i < n {
+		let b = bytes[i]
+		if NeedsStringEscape(b) {
+			if i > segStart {
+				sb.AppendSlice(bytes[segStart..i])
+			}
+			AppendEscapedByte(sb, b)
+			segStart = i + 1
+		}
+		i += 1
+	}
+	if segStart < n {
+		sb.AppendSlice(bytes[segStart..n])
+	}
+}
+
+/// Escapes a string for embedding inside a Lin double-quoted string literal.
+pub fun EscapeLinString(s: String) -> String {
+	let bytes = s.Bytes()
+	let n = bytes.Len()
+	var scan = 0
+	for scan < n && !NeedsStringEscape(bytes[scan]) {
+		scan += 1
+	}
+	if scan == n {
+		return s
+	}
+	let sb = StringBuilder.WithCapacity(n + 8)
+	if scan > 0 {
+		sb.AppendSlice(bytes[0..scan])
+	}
+	AppendEscapedByte(sb, bytes[scan])
+	var segStart = scan + 1
+	var i = segStart
+	for i < n {
+		let b = bytes[i]
+		if NeedsStringEscape(b) {
+			if i > segStart {
+				sb.AppendSlice(bytes[segStart..i])
+			}
+			AppendEscapedByte(sb, b)
+			segStart = i + 1
+		}
+		i += 1
+	}
+	if segStart < n {
+		sb.AppendSlice(bytes[segStart..n])
+	}
+	sb.Build()
+}
+
+@Inline
+fun AppendQuotedStr(sb: StringBuilder, s: String) {
+	sb.AppendByte(b'"')
+	AppendEscapedLinString(sb, s)
+	sb.AppendByte(b'"')
+}
+
+@Inline
+fun AppendSpaces(sb: StringBuilder, count: I64) {
+	var rem = count
+	for rem >= 8 {
+		sb.Append("        ")
+		rem -= 8
+	}
+	for rem > 0 {
+		sb.AppendByte(b' ')
+		rem -= 1
+	}
+}
+
+@Inline
+fun AppendArgLabel(sb: StringBuilder, a: CliArgSpec) {
+	if a.required {
+		sb.AppendByte(b'<')
+		sb.Append(a.displayName)
+		sb.AppendByte(b'>')
+	} else {
+		sb.AppendByte(b'[')
+		sb.Append(a.displayName)
+		sb.AppendByte(b']')
+	}
+	if a.isVariadic {
+		sb.Append("...")
+	}
+}
+
+@Inline
+fun ArgLabelLen(a: CliArgSpec) -> I64 {
+	a.displayName.Len() + 2 + (if a.isVariadic { 3 } else { 0 })
+}
+
+fun LinTypeName(vt: CliValueType) -> String {
+	match vt {
+		.Bool => "Bool"
+		.I64 => "I64"
+		.I32 => "I32"
+		.U64 => "U64"
+		.F64 => "F64"
+		.Str => "String"
+		.OptBool => "?Bool"
+		.OptI64 => "?I64"
+		.OptI32 => "?I32"
+		.OptU64 => "?U64"
+		.OptF64 => "?F64"
+		.OptStr => "?String"
+		.ListStr => "List[String]"
+		.ListI64 => "List[I64]"
+	}
+}
+
+fun AppendDefaultInitExpr(sb: StringBuilder, vt: CliValueType, hasDefault: Bool, defaultVal: String) {
+	if !hasDefault {
+		match vt {
+			.Bool => sb.Append("false")
+			.I64 | .I32 | .U64 => sb.Append("0")
+			.F64 => sb.Append("0.0")
+			.Str => sb.Append("\"\"")
+			.OptBool | .OptI64 | .OptI32 | .OptU64 | .OptF64 | .OptStr => sb.Append(".None")
+			.ListStr | .ListI64 => sb.Append("[]")
+		}
+		return
+	}
+	match vt {
+		.Bool | .I64 | .I32 | .U64 => sb.Append(defaultVal)
+		.F64 => {
+			sb.Append(defaultVal)
+			if !defaultVal.Contains(".") && !defaultVal.Contains("e") && !defaultVal.Contains("E") {
+				sb.Append(".0")
+			}
+		}
+		.Str => AppendQuotedStr(sb, defaultVal)
+		.OptBool | .OptI64 | .OptI32 | .OptU64 => {
+			sb.Append(".Some(")
+			sb.Append(defaultVal)
+			sb.AppendByte(b')')
+		}
+		.OptF64 => {
+			sb.Append(".Some(")
+			sb.Append(defaultVal)
+			if !defaultVal.Contains(".") && !defaultVal.Contains("e") && !defaultVal.Contains("E") {
+				sb.Append(".0")
+			}
+			sb.AppendByte(b')')
+		}
+		.OptStr => {
+			sb.Append(".Some(")
+			AppendQuotedStr(sb, defaultVal)
+			sb.AppendByte(b')')
+		}
+		.ListStr => {
+			sb.AppendByte(b'[')
+			AppendQuotedStr(sb, defaultVal)
+			sb.AppendByte(b']')
+		}
+		.ListI64 => {
+			sb.AppendByte(b'[')
+			sb.Append(defaultVal)
+			sb.AppendByte(b']')
+		}
+	}
+}
+
+/// Formats the static `--help` text for a `CliCommandSpec`.
+pub fun FormatHelpText(spec: CliCommandSpec) -> String {
+	let sb = StringBuilder.WithCapacity(256 + spec.args.Len() * 56 + spec.flags.Len() * 72 + spec.subcommands.Len() * 40)
+	if spec.version != "" {
+		sb.Append(spec.appName)
+		sb.AppendByte(b' ')
+		sb.Append(spec.version)
+		sb.AppendByte(b'\n')
+	}
+	if spec.about != "" {
+		sb.Append(spec.about)
+		sb.AppendByte(b'\n')
+	}
+	if spec.version != "" || spec.about != "" {
+		sb.AppendByte(b'\n')
+	}
+
+	sb.Append("Usage: ")
+	sb.Append(spec.appName)
+	sb.Append(" [OPTIONS]")
+	for a in spec.args {
+		sb.AppendByte(b' ')
+		AppendArgLabel(sb, a)
+	}
+	if spec.subcommands.Len() > 0 {
+		sb.Append(" <COMMAND>")
+	}
+	sb.AppendByte(b'\n')
+
+	if spec.args.Len() > 0 {
+		sb.Append("\nArguments:\n")
+		var maxW: I64 = 0
+		for a in spec.args {
+			let w = ArgLabelLen(a)
+			if w > maxW {
+				maxW = w
+			}
+		}
+		for a in spec.args {
+			sb.Append("  ")
+			AppendArgLabel(sb, a)
+			AppendSpaces(sb, maxW + 2 - ArgLabelLen(a))
+			sb.Append(a.help)
+			if a.hasDefault && a.defaultVal != "" {
+				if a.help != "" {
+					sb.AppendByte(b' ')
+				}
+				sb.Append("(default: ")
+				sb.Append(a.defaultVal)
+				sb.AppendByte(b')')
+			}
+			sb.AppendByte(b'\n')
+		}
+	}
+
+	sb.Append("\nOptions:\n")
+	var maxOptW: I64 = 10 // len("-h, --help")
+	if spec.version != "" && 13 > maxOptW {
+		maxOptW = 13 // len("-V, --version")
+	}
+	for f in spec.flags {
+		var w = 6 + f.longName.Len() // ("-s, " or "    ") + "--" + longName
+		if !IsBoolFlag(f.valueType) {
+			let vlen = if f.valueName != "" {
+				f.valueName.Len()
+			} else {
+				DefaultValuePlaceholder(f.valueType).Len()
+			}
+			w += 3 + vlen // " <" + vname + ">"
+		}
+		if w > maxOptW {
+			maxOptW = w
+		}
+	}
+
+	for f in spec.flags {
+		sb.Append("  ")
+		var w = 6 + f.longName.Len()
+		if f.shortName != "" {
+			sb.AppendByte(b'-')
+			sb.Append(f.shortName)
+			sb.Append(", --")
+		} else {
+			sb.Append("    --")
+		}
+		sb.Append(f.longName)
+		if !IsBoolFlag(f.valueType) {
+			let vname = if f.valueName != "" {
+				f.valueName
+			} else {
+				DefaultValuePlaceholder(f.valueType)
+			}
+			sb.Append(" <")
+			sb.Append(vname)
+			sb.AppendByte(b'>')
+			w += 3 + vname.Len()
+		}
+		AppendSpaces(sb, maxOptW + 2 - w)
+		sb.Append(f.help)
+		if f.required {
+			if f.help != "" {
+				sb.AppendByte(b' ')
+			}
+			sb.Append("[required]")
+		} else if f.hasDefault && !IsBoolFlag(f.valueType) {
+			if f.help != "" {
+				sb.AppendByte(b' ')
+			}
+			sb.Append("(default: ")
+			sb.Append(f.defaultVal)
+			sb.AppendByte(b')')
+		}
+		sb.AppendByte(b'\n')
+	}
+
+	sb.Append("  -h, --help")
+	AppendSpaces(sb, maxOptW + 2 - 10)
+	sb.Append("Print help\n")
+
+	if spec.version != "" {
+		sb.Append("  -V, --version")
+		AppendSpaces(sb, maxOptW + 2 - 13)
+		sb.Append("Print version\n")
+	}
+
+	if spec.subcommands.Len() > 0 {
+		sb.Append("\nCommands:\n")
+		var maxSubW: I64 = 4
+		for sc in spec.subcommands {
+			if sc.cmdName.Len() > maxSubW {
+				maxSubW = sc.cmdName.Len()
+			}
+		}
+		for sc in spec.subcommands {
+			sb.Append("  ")
+			sb.Append(sc.cmdName)
+			AppendSpaces(sb, maxSubW + 2 - sc.cmdName.Len())
+			sb.Append(sc.about)
+			sb.AppendByte(b'\n')
+		}
+		sb.Append("  help")
+		AppendSpaces(sb, maxSubW + 2 - 4)
+		sb.Append("Print this message or the help of a subcommand\n")
+	}
+
+	sb.Build()
+}

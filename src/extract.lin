@@ -1,0 +1,457 @@
+//! Extraction and compile-time validation of `@Cli`, `@Flag`, `@Arg`, and `@Subcommand` metadata.
+
+import std.gen
+
+/// Extracts and validates all `@Cli` struct specifications from a `std.gen.Snapshot`.
+pub fun ExtractCommands(snap: gen.Snapshot) -> ExtractResult {
+	let diags: List[gen.Diagnostic] = []
+	let cliAbout: Map[String, String] = [:]
+	var cliCount = 0
+	for st in snap.structs {
+		if st.modAlias != "" {
+			continue
+		}
+		match st.GetAttr("Cli") {
+			.Some(a) => {
+				cliCount += 1
+				cliAbout.Set(st.name, AttrArgOrEmpty(a, "about", 1))
+			}
+			.None => {}
+		}
+	}
+
+	let specs = List[CliCommandSpec].WithCapacity(cliCount)
+	for st in snap.structs {
+		if st.modAlias != "" {
+			continue
+		}
+		let cliAttr = match st.GetAttr("Cli") {
+			.Some(a) => a
+			.None => continue
+		}
+		if st.typeParams.Len() > 0 {
+			diags.Push(gen.Diagnostic{
+				severity: .Error
+				file: st.file
+				line: st.line
+				message: "@Cli struct `" + st.name + "` cannot have generic type parameters"
+			})
+			continue
+		}
+
+		var rawAppName = ""
+		var about = ""
+		var version = ""
+		var ai = 0
+		for ai < cliAttr.args.Len() {
+			let arg = cliAttr.args[ai]
+			if arg.name == "name" || (arg.name == "" && ai == 0) {
+				rawAppName = arg.value
+			} else if arg.name == "about" || (arg.name == "" && ai == 1) {
+				about = arg.value
+			} else if arg.name == "version" || (arg.name == "" && ai == 2) {
+				version = arg.value
+			}
+			ai += 1
+		}
+		let appName = if rawAppName != "" {
+			rawAppName
+		} else {
+			ToKebabCase(st.name)
+		}
+
+		let fieldCap = st.fields.Len()
+		let flags = List[CliFlagSpec].WithCapacity(fieldCap)
+		let args: List[CliArgSpec] = []
+		let subcommands: List[CliSubcmdSpec] = []
+		let extraFields: List[CliExtraFieldSpec] = []
+
+		var seenShort: Array[U8, 128] = Array.Zero()
+		var sawOptionalArg = false
+		var sawVariadicArg = false
+
+		for fld in st.fields {
+			let fldLine = if fld.line > 0 { fld.line } else { st.line }
+			var flagIdx: I64 = -1
+			var argIdx: I64 = -1
+			var subIdx: I64 = -1
+			var roleCount = 0
+			var k = 0
+			for k < fld.attrs.Len() {
+				let an = fld.attrs[k].name
+				if an == "Flag" && flagIdx < 0 {
+					flagIdx = k
+					roleCount += 1
+				} else if an == "Arg" && argIdx < 0 {
+					argIdx = k
+					roleCount += 1
+				} else if an == "Subcommand" && subIdx < 0 {
+					subIdx = k
+					roleCount += 1
+				}
+				k += 1
+			}
+			if roleCount > 1 {
+				diags.Push(gen.Diagnostic{
+					severity: .Error
+					file: st.file
+					line: fldLine
+					message: "field `" + fld.name + "` on `" + st.name + "` can only carry one of @Flag, @Arg, or @Subcommand"
+				})
+				continue
+			}
+
+			if flagIdx >= 0 {
+				let a = fld.attrs[flagIdx]
+				let vt = match ClassifyValueType(fld.typ, fld.resolvedType) {
+					.Some(v) => v
+					.None => {
+						diags.Push(gen.Diagnostic{
+							severity: .Error
+							file: st.file
+							line: fldLine
+							message: "unsupported @Flag type `" + fld.typ + "` on field `" + fld.name + "`"
+						})
+						continue
+					}
+				}
+				var rawLong = ""
+				var shortName = ""
+				var hasDefault = false
+				var defaultVal = ""
+				var required = false
+				var help = ""
+				var valueName = ""
+				var fi = 0
+				for fi < a.args.Len() {
+					let arg = a.args[fi]
+					let an = arg.name
+					if an == "long" || (an == "" && fi == 0) {
+						rawLong = arg.value
+					} else if an == "short" || (an == "" && fi == 1) {
+						shortName = arg.value
+					} else if an == "defaultVal" {
+						hasDefault = true
+						defaultVal = arg.value
+					} else if an == "required" {
+						required = arg.value == "true"
+					} else if an == "help" {
+						help = arg.value
+					} else if an == "valueName" {
+						valueName = arg.value
+					}
+					fi += 1
+				}
+				let longName = if rawLong != "" {
+					rawLong
+				} else {
+					ToKebabCase(fld.name)
+				}
+				if longName == "help" {
+					diags.Push(gen.Diagnostic{
+						severity: .Error
+						file: st.file
+						line: fldLine
+						message: "flag `--help` is reserved by cli-gen"
+					})
+					continue
+				}
+				if version != "" && longName == "version" {
+					diags.Push(gen.Diagnostic{
+						severity: .Error
+						file: st.file
+						line: fldLine
+						message: "flag `--version` is reserved when @Cli(version: ...) is set"
+					})
+					continue
+				}
+				var dupLong = false
+				var li = 0
+				for li < flags.Len() {
+					if flags[li].longName == longName {
+						dupLong = true
+						break
+					}
+					li += 1
+				}
+				if dupLong {
+					diags.Push(gen.Diagnostic{
+						severity: .Error
+						file: st.file
+						line: fldLine
+						message: "duplicate long flag `--" + longName + "` on `" + st.name + "`"
+					})
+					continue
+				}
+
+				if shortName != "" {
+					let sb0 = shortName.ByteAt(0)
+					if shortName.Len() != 1 || !IsAsciiAlphaNum(sb0) {
+						diags.Push(gen.Diagnostic{
+							severity: .Error
+							file: st.file
+							line: fldLine
+							message: "short flag `" + shortName + "` on field `" + fld.name +
+								"` must be a single ASCII letter or digit"
+						})
+						continue
+					}
+					if sb0 == b'h' {
+						diags.Push(gen.Diagnostic{
+							severity: .Error
+							file: st.file
+							line: fldLine
+							message: "short flag `-h` is reserved for help"
+						})
+						continue
+					}
+					if version != "" && sb0 == b'V' {
+						diags.Push(gen.Diagnostic{
+							severity: .Error
+							file: st.file
+							line: fldLine
+							message: "short flag `-V` is reserved for version"
+						})
+						continue
+					}
+					if seenShort[sb0 as I64] != 0u8 {
+						diags.Push(gen.Diagnostic{
+							severity: .Error
+							file: st.file
+							line: fldLine
+							message: "duplicate short flag `-" + shortName + "` on `" + st.name + "`"
+						})
+						continue
+					}
+					seenShort[sb0 as I64] = 1u8
+				}
+
+				if hasDefault && !ValidateDefaultValue(vt, defaultVal) {
+					diags.Push(gen.Diagnostic{
+						severity: .Error
+						file: st.file
+						line: fldLine
+						message: "invalid defaultVal `" + defaultVal + "` for @Flag field `" + fld.name +
+							"` of type `" + fld.typ + "`"
+					})
+					continue
+				}
+
+				flags.Push(CliFlagSpec{
+					fieldName: fld.name
+					longName: longName
+					shortName: shortName
+					valueType: vt
+					defaultVal: defaultVal
+					hasDefault: hasDefault
+					help: help
+					required: required
+					valueName: valueName
+					line: fldLine
+				})
+			} else if argIdx >= 0 {
+				let a = fld.attrs[argIdx]
+				let vt = match ClassifyValueType(fld.typ, fld.resolvedType) {
+					.Some(v) => v
+					.None => {
+						diags.Push(gen.Diagnostic{
+							severity: .Error
+							file: st.file
+							line: fldLine
+							message: "unsupported @Arg type `" + fld.typ + "` on field `" + fld.name + "`"
+						})
+						continue
+					}
+				}
+				if sawVariadicArg {
+					diags.Push(gen.Diagnostic{
+						severity: .Error
+						file: st.file
+						line: fldLine
+						message: "variadic positional @Arg must be the last positional argument on `" + st.name + "`"
+					})
+					continue
+				}
+				let isVariadic = IsListType(vt)
+				var rawDisp = ""
+				var hasDefault = false
+				var defaultVal = ""
+				var explicitReq = false
+				var reqVal = ""
+				var help = ""
+				var gi = 0
+				for gi < a.args.Len() {
+					let arg = a.args[gi]
+					let an = arg.name
+					if an == "name" || (an == "" && gi == 0) {
+						rawDisp = arg.value
+					} else if an == "defaultVal" {
+						hasDefault = true
+						defaultVal = arg.value
+					} else if an == "required" {
+						explicitReq = true
+						reqVal = arg.value
+					} else if an == "help" {
+						help = arg.value
+					}
+					gi += 1
+				}
+				if hasDefault && !ValidateDefaultValue(vt, defaultVal) {
+					diags.Push(gen.Diagnostic{
+						severity: .Error
+						file: st.file
+						line: fldLine
+						message: "invalid defaultVal `" + defaultVal + "` for @Arg field `" + fld.name +
+							"` of type `" + fld.typ + "`"
+					})
+					continue
+				}
+
+				var isReq = if explicitReq {
+					reqVal == "true"
+				} else {
+					!IsOptionalType(vt) && !isVariadic && !hasDefault
+				}
+				if IsOptionalType(vt) {
+					isReq = false
+				}
+				if isReq && sawOptionalArg {
+					diags.Push(gen.Diagnostic{
+						severity: .Error
+						file: st.file
+						line: fldLine
+						message: "required positional @Arg `" + fld.name + "` cannot follow an optional positional argument"
+					})
+					continue
+				}
+				if !isReq {
+					sawOptionalArg = true
+				}
+				if isVariadic {
+					sawVariadicArg = true
+				}
+
+				let displayName = if rawDisp != "" {
+					rawDisp
+				} else {
+					ToUpperSnake(fld.name)
+				}
+
+				args.Push(CliArgSpec{
+					fieldName: fld.name
+					displayName: displayName
+					valueType: vt
+					defaultVal: defaultVal
+					hasDefault: hasDefault
+					help: help
+					required: isReq
+					isVariadic: isVariadic
+					line: fldLine
+				})
+			} else if subIdx >= 0 {
+				let a = fld.attrs[subIdx]
+				let targetFromRes = ExtractOptionalInner(fld.resolvedType)
+				let target = if targetFromRes != "" && cliAbout.Has(targetFromRes) {
+					targetFromRes
+				} else {
+					ExtractOptionalInner(fld.typ)
+				}
+				if target == "" || !cliAbout.Has(target) {
+					diags.Push(gen.Diagnostic{
+						severity: .Error
+						file: st.file
+						line: fldLine
+						message: "@Subcommand field `" + fld.name +
+							"` must have type `?SubStruct` where `SubStruct` is annotated with @Cli"
+					})
+					continue
+				}
+				var rawCmd = ""
+				var rawAbout = ""
+				var si = 0
+				for si < a.args.Len() {
+					let arg = a.args[si]
+					let an = arg.name
+					if an == "name" || (an == "" && si == 0) {
+						rawCmd = arg.value
+					} else if an == "about" || (an == "" && si == 1) {
+						rawAbout = arg.value
+					}
+					si += 1
+				}
+				let cmdName = if rawCmd != "" {
+					rawCmd
+				} else {
+					ToKebabCase(fld.name)
+				}
+				if cmdName == "help" {
+					diags.Push(gen.Diagnostic{
+						severity: .Error
+						file: st.file
+						line: fldLine
+						message: "subcommand name `help` is reserved by cli-gen"
+					})
+					continue
+				}
+				var dupSub = false
+				var sj = 0
+				for sj < subcommands.Len() {
+					if subcommands[sj].cmdName == cmdName {
+						dupSub = true
+						break
+					}
+					sj += 1
+				}
+				if dupSub {
+					diags.Push(gen.Diagnostic{
+						severity: .Error
+						file: st.file
+						line: fldLine
+						message: "duplicate subcommand `" + cmdName + "` on `" + st.name + "`"
+					})
+					continue
+				}
+
+				let subAbout = if rawAbout != "" {
+					rawAbout
+				} else {
+					cliAbout.GetOr(target, "")
+				}
+				subcommands.Push(CliSubcmdSpec{
+					fieldName: fld.name
+					cmdName: cmdName
+					about: subAbout
+					targetStruct: target
+					line: fldLine
+				})
+			} else {
+				match ClassifyValueType(fld.typ, fld.resolvedType) {
+					.Some(vt) => extraFields.Push(CliExtraFieldSpec{ fieldName: fld.name; valueType: vt })
+					.None => {
+						diags.Push(gen.Diagnostic{
+							severity: .Error
+							file: st.file
+							line: fldLine
+							message: "unannotated field `" + fld.name + "` of type `" + fld.typ +
+								"` on @Cli struct `" + st.name + "` cannot be default-initialized"
+						})
+					}
+				}
+			}
+		}
+
+		specs.Push(CliCommandSpec{
+			structName: st.name
+			appName: appName
+			about: about
+			version: version
+			file: st.file
+			line: st.line
+			flags: flags
+			args: args
+			subcommands: subcommands
+			extraFields: extraFields
+		})
+	}
+	ExtractResult{ commands: specs; diagnostics: diags }
+}
